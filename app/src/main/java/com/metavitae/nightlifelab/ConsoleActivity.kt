@@ -16,6 +16,9 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.webkit.JavascriptInterface
@@ -58,7 +61,14 @@ class ConsoleActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // draw into the camera-hole edge too (sideways TV screen): the colours reach the edge, the words keep clear (page)
         window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        val root = FrameLayout(this)
+        window.decorView.setBackgroundColor(INK)                      // never the theme's grey behind the page
+        val root = FrameLayout(this).apply { setBackgroundColor(INK) }
+        // the TV screen's words keep clear of the camera hole: Android's own numbers, sent to the page (CSS px)
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            val c = ins.displayCutout; val d = resources.displayMetrics.density
+            page("safe", JSONObject().put("l", (c?.safeInsetLeft ?: 0) / d).put("r", (c?.safeInsetRight ?: 0) / d).toString())
+            v.onApplyWindowInsets(ins)
+        }
         web = WebView(this).apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             setBackgroundColor(Color.TRANSPARENT); setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -183,6 +193,21 @@ class ConsoleActivity : Activity() {
     private fun hideOverlay() { overlay?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }; overlay = null }
 
     /** call window.nl.<name>(json) on the page */
+    /** TV screen on: sideways and the whole screen (no status or navigation bar, page reaches the camera-hole edge). Off: the console as before. */
+    private var faceOn = false
+    private fun face(on: Boolean) {
+        faceOn = on
+        requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        WindowCompat.setDecorFitsSystemWindows(window, !on)
+        val ctl = WindowInsetsControllerCompat(window, window.decorView)
+        if (on) { ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; ctl.hide(WindowInsetsCompat.Type.systemBars()) }
+        else ctl.show(WindowInsetsCompat.Type.systemBars())
+        window.decorView.requestApplyInsets()
+    }
+
+    /** back from a game's WATCH screen or a swipe: the TV screen stays whole */
+    override fun onWindowFocusChanged(has: Boolean) { super.onWindowFocusChanged(has); if (has && faceOn) face(true) }
+
     private fun page(name: String, json: String) {
         if (!pageReady) return
         runOnUiThread { web.evaluateJavascript("window.nl && nl.$name($json)", null) }
@@ -196,6 +221,7 @@ class ConsoleActivity : Activity() {
     companion object {
         const val WATCH = "com.kithe.nightlife.WATCH"
         const val FREE = "com.kithe.nightlife.FREE"
+        const val INK = 0xFF14110F.toInt()
         private const val CAPTURE = 41
     }
 
@@ -214,7 +240,7 @@ class ConsoleActivity : Activity() {
                     runOnUiThread { tvState(st) }
                 }
                 "watch" -> runOnUiThread { watch(o) }
-                "face" -> runOnUiThread { requestedOrientation = if (o.optBoolean("on")) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+                "face" -> runOnUiThread { face(o.optBoolean("on")) }
                 "capture" -> runOnUiThread {
                     if (LiveServer.live) return@runOnUiThread
                     @Suppress("DEPRECATION") startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), CAPTURE)

@@ -28,14 +28,19 @@ function gameFor(any) {
 
 /* ---------------------------------------------------------------- the night (kept on the phone; survives closing the app) */
 const KEY = "nl.night.v1";
-function today() { const d = new Date(Date.now() - 6 * 3600e3); return d.toISOString().slice(0, 10); }   // Lab: a bar day starts at 06:00
+function today() { const d = new Date(Date.now() - 6 * 3600e3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }   // the phone's own clock   // Lab: a bar day starts at 06:00
+/** the bar week a bar day is in: the date of its Monday (a week starts Monday 06:00) */
+function weekOf(day) { const d = new Date(day + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().slice(0, 10); }
+/** Kithe's venue code lasts one week (to Monday 06:00); players' codes last one day (to 06:00) */
+function weeklyCode() { const c = localStorage.getItem("nl.weekly") || ""; return c && localStorage.getItem("nl.weekly.week") === weekOf(today()) ? c : ""; }
+function weeklyExpired() { return !!localStorage.getItem("nl.weekly") && !weeklyCode(); }
 function freshNight() {
   return { day: today(), games: CATALOG.map(([id, name, per, pkg]) => Lineup.newGame(id, name, per, pkg)),
            phase: "between", cur: null, liveSince: 0, winners: [], winnersUntil: 0, lastBanner: 0, bannerSeq: 1, banner: null, log: [] };
 }
 let night;
 try { night = JSON.parse(localStorage.getItem(KEY)); } catch (e) { night = null; }
-if (!night || !night.games) night = freshNight();
+if (!night || !night.games || night.day !== today()) night = freshNight();   // a new bar day (06:00): a new night
 for (const [id, name, per, pkg] of CATALOG) if (!night.games.find(g => g.id === id)) night.games.push(Lineup.newGame(id, name, per, pkg));
 const save = () => localStorage.setItem(KEY, JSON.stringify(night));
 const say = t => { night.log.unshift(new Date().toTimeString().slice(0, 8) + "  " + t); night.log.length = Math.min(night.log.length, 60); };
@@ -54,7 +59,9 @@ let setupDone = false;
 let server = { url: "", viewers: 0, live: false };   // the TV page this phone serves on the bar's Wi-Fi
 let face = false;                                    // this phone shows the TV screen (while casting to a TV)     // a new venue stays in setup until the MC taps Done after the TVs
 
+let safeNative = null;   // Android's camera-hole edges (CSS px), sent when the TV screen turns sideways
 window.nl = {
+  safe(s) { safeNative = s; if (face) sendSafe(); },
   venue(v) { venue = Object.assign(venue, v); render(); },
   frame(f) { frame = f; placeLabels(); },
   peers(p) { peers = p; renderChips(); if (sheetTab === "tvs") renderPane(); },
@@ -123,7 +130,7 @@ function startMatch() {
   night.phase = "live"; night.cur = s; night.liveSince = Date.now(); night.lastBanner = Date.now(); night.winnersUntil = 0;
   say(`START ${s.name} · ${s.label}`); save(); pushTower(); pushTv(); render(); flash($("night"));
   const g = night.games.find(x => x.id === s.game);
-  const weekly = localStorage.getItem("nl.weekly") || "";
+  const weekly = weeklyCode();
   // the game's own spectator screen opens on this phone (cast to the TV, and the picture the TV page streams)
   android.cmd({ do: "watch", pkg: g ? g.pkg : "", match: s.mid, code: weekly ? android.dayCode(weekly) : "", name: s.name });
 }
@@ -174,6 +181,7 @@ function onJoin(gameName, player) {
 /* every second: the TVs' timed parts (banner every 90 s while a match is live; winners for 25 s after it) */
 setInterval(() => {
   const now = Date.now();
+  if (night.day !== today() && night.phase !== "live") { night = freshNight(); save(); pushTower(); render(); if (sheetOpen) renderPane(); }
   if (night.phase === "live" && now - night.lastBanner > 90000) banner(nextBannerText(), 12);
   else pushTv();
   if (night.winnersUntil && now > night.winnersUntil) { night.winnersUntil = 0; save(); render(); }
@@ -282,7 +290,8 @@ function showFace(on) {
 /** tell the TV screen which edges the camera hole takes, so words stay clear of it while the colours reach the edge */
 function sendSafe() {
   const pr = document.createElement("div"); pr.style.cssText = "position:fixed;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)";
-  document.body.appendChild(pr); const cs = getComputedStyle(pr); const safe = { l: parseFloat(cs.paddingLeft) || 0, r: parseFloat(cs.paddingRight) || 0 }; pr.remove();
+  document.body.appendChild(pr); const cs = getComputedStyle(pr); const sn = safeNative || { l: 0, r: 0 };
+  const safe = { l: Math.max(parseFloat(cs.paddingLeft) || 0, sn.l || 0), r: Math.max(parseFloat(cs.paddingRight) || 0, sn.r || 0) }; pr.remove();
   const fr = $("faceFrame"); if (fr && fr.contentWindow) fr.contentWindow.postMessage({ safe }, "*");
 }
 addEventListener("resize", () => { if (face) setTimeout(sendSafe, 200); });
@@ -315,18 +324,18 @@ function renderPane() {
   renderTabs();
   const p = $("pane");
   if (sheetTab === "codes") {
-    const weekly = localStorage.getItem("nl.weekly") || "";
+    const weekly = weeklyCode(), old = weeklyExpired();
     const code = weekly ? android.dayCode(weekly) : "";
     p.innerHTML = `
       <div class="sec"><h3>Today's player code</h3>
-        ${code ? `<div class="big stepped">${esc(code)}</div><p class="note">Say it aloud and show it. Players type it in their game. It changes every day at 6:00.</p>`
-               : `<p class="note">Enter this week's code from Kithe first.</p>`}</div>
+        ${code ? `<div class="big stepped">${esc(code)}</div><p class="note">Say it aloud and show it. Players type it in their game. It lasts today only: a new one comes at 6:00.</p>`
+               : `<p class="note">${old ? "Last week's code from Kithe has run out." : ""} Enter this week's code from Kithe first.</p>`}</div>
       <div class="sec"><h3>This week's code from Kithe</h3>
         <input class="f stepped" id="weekly" maxlength="12" placeholder="8 letters" value="${esc(weekly)}" autocomplete="off" autocapitalize="characters">
-        <p class="note">Lab: not checked with Kithe yet; any 8 letters or numbers work.</p>
+        <p class="note">${weekly ? "Good until Monday 6:00, then Kithe sends the next one." : "Lasts one week, to Monday 6:00."} Lab: not checked with Kithe yet; any 8 letters or numbers work.</p>
         <div style="margin-top:12px"><button class="btn hot stepped" id="saveWeekly">Save</button></div></div>
       <div class="sec"><h3>QR to the games</h3><p class="note">Comes when the games page exists.</p></div>`;
-    $("saveWeekly").onclick = () => { const v = $("weekly").value.trim().toUpperCase(); if (v.length < 8) { $("weekly").focus(); return; } localStorage.setItem("nl.weekly", v); renderPane(); };
+    $("saveWeekly").onclick = () => { const v = $("weekly").value.trim().toUpperCase(); if (v.length < 8) { $("weekly").focus(); return; } localStorage.setItem("nl.weekly", v); localStorage.setItem("nl.weekly.week", weekOf(today())); renderPane(); };
   } else if (sheetTab === "lineup") {
     const o = order(), cur = current();
     const rows = o.map((g, i) => `<div class="item"><div class="sw stepped" style="background:${colourOf(i, o.length)}"></div>
