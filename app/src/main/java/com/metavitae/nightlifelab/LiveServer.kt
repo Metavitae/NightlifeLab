@@ -33,6 +33,7 @@ import java.util.concurrent.Executors
  *   POST /result      the end result JSON (same as Kithe Link 'X')
  *   POST /free        {"match":"m3","result":{...}} after the game's own celebration: free to go to the next match
  *   POST /join        {"game":"marblation","name":"Ana"} a player signed up
+ *   GET  /code?c=K7RM today's player code? {"ok":true,"until":"<next 06:00>"} or {"ok":false} (10 wrong tries a minute per phone)
  */
 object LiveServer {
     const val PORT = 8088
@@ -43,6 +44,9 @@ object LiveServer {
 
     @Volatile var state: String = "{}"
     @Volatile var match: String = "{}"
+    @Volatile var code = ""                         // today's player code and when it runs out (set by the console page)
+    @Volatile var codeUntil = ""
+    private val wrong = ConcurrentHashMap<String, MutableList<Long>>()
     @Volatile var live = false                       // this phone's screen is being captured (LiveService)
     private val pollers = ConcurrentHashMap<String, Long>()
     @Volatile var streams = 0; private set
@@ -126,11 +130,23 @@ object LiveServer {
         val first = readLine(inp) ?: return
         val parts = first.split(" "); if (parts.size < 2) return
         val q = Req(parts[0], parts[1].substringBefore("?"), readHead(inp))
+        val query = parts[1].substringAfter("?", "")
         if (q.method == "POST") return post(q, s, inp, out)
         if (q.method != "GET") return reply(out, 405, "text/plain", "no".toByteArray())
         when (q.path) {
             "/state" -> { pollers[s.inetAddress.hostAddress ?: "?"] = System.currentTimeMillis(); reply(out, 200, "application/json", state.toByteArray()) }
             "/match" -> reply(out, 200, "application/json", match.toByteArray())
+            "/code" -> {
+                val who = s.inetAddress.hostAddress ?: "?"; val now = System.currentTimeMillis()
+                val tries = wrong.getOrPut(who) { mutableListOf() }
+                synchronized(tries) { tries.removeAll { now - it > 60_000 } }
+                if (tries.size >= 10) return reply(out, 429, "application/json", """{"ok":false,"wait":true}""".toByteArray())
+                val c = query.split("&").firstOrNull { it.startsWith("c=") }?.substring(2)?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+                    ?.uppercase()?.filter { !it.isWhitespace() } ?: ""
+                val ok = code.isNotEmpty() && c == code
+                if (!ok) synchronized(tries) { tries.add(now) }
+                reply(out, 200, "application/json", (if (ok) """{"ok":true,"until":"$codeUntil"}""" else """{"ok":false}""").toByteArray())
+            }
             "/live.mjpg" -> stream(s, out)
             else -> {
                 val name = if (q.path == "/" || q.path.isEmpty()) "tv.html" else q.path.trimStart('/')

@@ -240,6 +240,7 @@ class ConsoleActivity : Activity() {
                     runOnUiThread { tvState(st) }
                 }
                 "watch" -> runOnUiThread { watch(o) }
+                "code" -> { LiveServer.code = o.optString("code"); LiveServer.codeUntil = o.optString("until") }
                 "face" -> runOnUiThread { face(o.optBoolean("on")) }
                 "capture" -> runOnUiThread {
                     if (LiveServer.live) return@runOnUiThread

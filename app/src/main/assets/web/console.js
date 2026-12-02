@@ -179,8 +179,15 @@ function onJoin(gameName, player) {
 }
 
 /* every second: the TVs' timed parts (banner every 90 s while a match is live; winners for 25 s after it) */
+/** today's player code to the door, so games can check it (GET /code); sent only when it changes */
+let codeSent = null;
+function nextSix() { const d = new Date(Date.now() - 6 * 3600e3); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); d.setHours(6); return d; }
+function pushCode() {
+  const w = weeklyCode(), code = w ? android.dayCode(w) : "", until = code ? nextSix().toISOString() : "";
+  if (code + until === codeSent) return; codeSent = code + until; android.cmd({ do: "code", code, until });
+}
 setInterval(() => {
-  const now = Date.now();
+  const now = Date.now(); pushCode();
   if (night.day !== today() && night.phase !== "live") { night = freshNight(); save(); pushTower(); render(); if (sheetOpen) renderPane(); }
   if (night.phase === "live" && now - night.lastBanner > 90000) banner(nextBannerText(), 12);
   else pushTv();
