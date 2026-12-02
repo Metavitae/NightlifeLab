@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- TV mode: the "next up" banner is drawn over a game's WATCH screen -->
+    <!-- the NEXT banner drawn over a game's WATCH screen (this phone is cast to the TV) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- the TV page for TV browsers, with the live picture of the match -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
-    <uses-feature android:name="android.software.leanback" android:required="false" />
-    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <!-- which installed Kithe games have a WATCH screen (Nightlife's TV feed note, Dec 2 2026) -->
     <queries>
@@ -15,24 +17,21 @@
     <application
         android:label="Nightlife Lab"
         android:icon="@drawable/ic_launcher"
-        android:banner="@drawable/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:usesCleartextTraffic="true">
         <meta-data android:name="com.google.ar.core" android:value="optional" />
-        <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
+        <activity android:name=".ConsoleActivity" android:exported="true" android:screenOrientation="portrait" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
-        <activity android:name=".ConsoleActivity" android:exported="false" android:screenOrientation="portrait"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
-        <activity android:name=".TvActivity" android:exported="true" android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            <!-- a game's WATCH screen, after its celebration: "free to go to the next match" (extras: match, result) -->
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <action android:name="com.kithe.nightlife.FREE" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

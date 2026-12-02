@@ -49,6 +49,10 @@
   #bannerIn .t { font: 700 3.2vw/1.1 "Grot", sans-serif; }
   #bottomBand { position: fixed; inset-inline: 0; bottom: 0; height: 1.2vh; background: var(--band); }
 
+  /* the live picture of the match (TV browsers only; a cast TV already shows the game's own screen) */
+  #feed { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
+  body.live #feed { display: block; }
+  body.live #stage, body.live #confetti { visibility: hidden; }
   #wait { position: fixed; inset: 0; display: none; place-items: center; text-align: center; font: 700 2vw/1.4 "Silk", monospace; text-transform: uppercase; color: var(--cream2); }
   @media (prefers-reduced-motion: reduce) { .kick i { animation: none; } #confetti { display: none; } #banner { transition: opacity 200ms ease; } }
 </style>
@@ -58,10 +62,11 @@
   <div id="main"><div id="brand">Night<b>life</b></div><div id="content"></div></div>
   <div id="side"></div>
 </div>
+<img id="feed" alt="">
 <div id="confetti"></div>
 <div id="bottomBand"></div>
 <div id="banner"><div class="stairs"></div><div class="band"></div><div id="bannerIn"><span class="k">Next</span><span class="t" id="bannerT"></span></div></div>
-<div id="wait">Looking for the bar's console…<br><span style="font-size:1.4vw">Same Wi-Fi as the MC's phone</span></div>
+<div id="wait">Looking for the MC's phone…<br><span style="font-size:1.4vw">Same Wi-Fi as the MC's phone</span></div>
 <script src="pixel.js"></script>
 <script>
 "use strict";
@@ -70,6 +75,19 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&am
 let last = null, lastKey = "", lastAt = 0, bannerId = 0, bannerTimer = 0;
 
 window.tv = { state(s) { lastAt = Date.now(); show(s); } };
+const FACE = /face/.test(location.search);                 // on the MC's phone (cast): fed by the console
+const WEB = location.protocol.startsWith("http") && !/sim/.test(location.search) && !FACE;   // a TV's browser: asks the MC's phone
+window.addEventListener("message", e => { if (e.data && e.data.phase) tv.state(e.data); });
+if (WEB) {
+  const poll = () => fetch("/state", { cache: "no-store" }).then(r => r.json()).then(s => { if (s && s.phase) tv.state(s); }).catch(() => {}).finally(() => setTimeout(poll, 1000));
+  poll();
+}
+let feedOn = false;
+function feed(on) {                                         // the live picture, only while a match is live and the phone sends it
+  if (on === feedOn) return; feedOn = on;
+  const f = $("feed"); document.body.classList.toggle("live", on);
+  if (on) f.src = "/live.mjpg?" + Date.now(); else f.removeAttribute("src");
+}
 setInterval(() => { $("wait").style.display = Date.now() - lastAt > 6000 ? "grid" : "none"; }, 1000);
 
 function show(s) {
@@ -82,6 +100,7 @@ function show(s) {
     if (s.phase === "winners" && changedPhase) confetti();
   }
   drawSide(s);
+  feed(WEB && !FACE && s.phase === "live" && !!s.live);
   if (s.banner && s.banner.id !== bannerId) {
     bannerId = s.banner.id;
     const nx = /^Next · /.test(s.banner.text);

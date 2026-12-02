@@ -2,11 +2,22 @@ package com.metavitae.nightlifelab
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.PixelFormat
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -18,13 +29,26 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * The MC's console: the camera view of the bar (VenueGL) with the pixel page (console.html) on top.
- * The page keeps the night (lineup, matches, winners) and tells Android what to draw and what to send to the TVs.
+ * The page keeps the night (lineup, matches, winners) and tells Android what to draw and what the TVs show.
+ *
+ * TVs (founder Dec 2 2026: no TV sticks; route 3 + the browser):
+ * - This phone is cast to the TV (Android's Cast). Between matches it shows the TV screen (landscape); during a match the
+ *   game's own WATCH screen opens on this phone, with the NEXT banner drawn over it now and then.
+ * - Any TV's browser can open LiveServer's page instead, with the live picture of the match.
+ * - The game's WATCH screen, after its own celebration, opens Nightlife again with action com.kithe.nightlife.FREE
+ *   (extras: match, result = the end-result JSON): "free to go to the next match".
  */
 class ConsoleActivity : Activity() {
     private lateinit var web: WebView
     private var venue: VenueGL? = null
     private var askedInstall = false
     @Volatile private var pageReady = false
+    private val h = Handler(Looper.getMainLooper())
+    private var front = false
+    private var watching = false
+    private var overlay: View? = null
+    private var overlayBanner = 0
+    private var lastBanner = 0
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -48,7 +72,26 @@ class ConsoleActivity : Activity() {
             override fun peersChanged() = pushPeers()
         }
         Net.startHost(this)
+        LiveServer.start(assets)
+        h.post(object : Runnable { override fun run() {
+            page("server", JSONObject().put("url", LiveServer.url()).put("viewers", LiveServer.viewers()).put("live", LiveServer.live).toString())
+            h.postDelayed(this, 2000)
+        } })
         Diary.note("console opened")
+        free(intent)
+    }
+
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); free(i) }
+
+    /** the game's WATCH screen is done (its celebration ended): free to go to the next match */
+    private fun free(i: Intent?) {
+        if (i?.action != FREE) return
+        watching = false; hideOverlay()
+        val match = i.getStringExtra("match") ?: ""
+        val result = i.getStringExtra("result")?.let { r -> try { JSONObject(r) } catch (_: Exception) { Diary.note("free: result not readable"); null } }
+        Diary.note("FREE from the game · match $match · result ${result?.toString()?.take(160) ?: "none"}")
+        val o = JSONObject().put("match", match); if (result != null) o.put("result", result)
+        h.postDelayed({ page("free", o.toString()) }, if (pageReady) 0 else 1500)
     }
 
     override fun onResume() {
@@ -62,9 +105,67 @@ class ConsoleActivity : Activity() {
         val v = venue ?: VenueGL(this) { name, json -> page(name, json) }.also { venue = it; (web.parent as FrameLayout).addView(it.view, 0) }
         if (!v.resume()) page("venue", JSONObject().put("tracking", false).put("planes", 0).put("picture", "none").put("failed", v.failed).toString())
     }
+    override fun onStart() { super.onStart(); front = true; hideOverlay() }
+    override fun onStop() { super.onStop(); front = false }
     override fun onPause() { super.onPause(); venue?.pause() }
-    override fun onDestroy() { super.onDestroy(); venue?.close(); if (isFinishing) { Net.listener = null; Net.stop() } }
+    override fun onDestroy() {
+        super.onDestroy(); venue?.close(); hideOverlay()
+        if (isFinishing) { Net.listener = null; Net.stop(); stopService(Intent(this, LiveService::class.java)) }
+    }
     override fun onRequestPermissionsResult(c: Int, p: Array<out String>, r: IntArray) { super.onRequestPermissionsResult(c, p, r) }
+
+    @Deprecated("Activity result")
+    override fun onActivityResult(req: Int, code: Int, data: Intent?) {
+        super.onActivityResult(req, code, data)
+        if (req != CAPTURE) return
+        if (code != RESULT_OK || data == null) { Diary.note("live picture: the MC said no"); return }
+        startForegroundService(Intent(this, LiveService::class.java).putExtra("code", code).putExtra("data", data))
+    }
+
+    /** the game's own spectator screen, on this phone (cast to the TV and streamed to TV browsers) */
+    private fun watch(o: JSONObject) {
+        val pkg = o.optString("pkg"); val name = o.optString("name")
+        val i = Intent(WATCH).setPackage(pkg).putExtra("bar", "Nightlife Lab").putExtra("code", o.optString("code")).putExtra("match", o.optString("match"))
+        val opened = pkg.isNotEmpty() && packageManager.queryIntentActivities(i, 0).isNotEmpty() &&
+            try { startActivity(i); true } catch (e: Exception) { Diary.note("WATCH failed: ${e.javaClass.simpleName}"); false }
+        watching = opened
+        Diary.note(if (opened) "WATCH opened: $pkg match ${o.optString("match")}" else "no WATCH screen for $name ($pkg) on this phone")
+        page("watch", JSONObject().put("opened", opened).put("name", name).toString())
+    }
+
+    /** over the game's WATCH screen: the NEXT banner, whenever the page raises a new one */
+    private fun tvState(st: JSONObject) {
+        val bn = st.optJSONObject("banner")
+        if (bn == null) { lastBanner = 0; return }
+        val id = bn.optInt("id")
+        if (id != lastBanner) { lastBanner = id; if (!front && watching) showOverlay(bn.optString("text"), bn.optInt("secs", 10)) }
+    }
+
+    private fun showOverlay(text: String, secs: Int) {
+        if (!Settings.canDrawOverlays(this)) { Diary.note("banner over the game: no 'display over other apps' permission"); return }
+        hideOverlay()
+        val dp = { v: Float -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt() }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bar.addView(LinearLayout(this).apply {                        // the five-colour band
+            for (c in intArrayOf(0xFFFFE16A.toInt(), 0xFFFBBE36.toInt(), 0xFFF7932F.toInt(), 0xFFF2662A.toInt(), 0xFFE8361B.toInt()))
+                addView(View(this@ConsoleActivity).apply { setBackgroundColor(c) }, LinearLayout.LayoutParams(0, dp(5f), 1f))
+        })
+        val row = LinearLayout(this).apply { setBackgroundColor(0xFFFFF6E5.toInt()); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(24f), dp(10f), dp(24f), dp(10f)) }
+        val nx = text.startsWith("Next · ")
+        row.addView(TextView(this).apply { this.text = if (nx) "NEXT" else "TONIGHT"; setTextColor(0xFFFFE16A.toInt()); setBackgroundColor(0xFF14110F.toInt())
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f)); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); typeface = android.graphics.Typeface.MONOSPACE })
+        row.addView(TextView(this).apply { this.text = if (nx) text.removePrefix("Next · ") else text; setTextColor(0xFF14110F.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f); typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(dp(14f), 0, 0, 0) })
+        bar.addView(row)
+        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM }
+        try { windowManager.addView(bar, lp); overlay = bar; bar.translationY = dp(90f).toFloat(); bar.animate().translationY(0f).setDuration(260).start() }
+        catch (e: Exception) { Diary.note("banner over the game failed: ${e.javaClass.simpleName}") }
+        val mine = bar
+        h.postDelayed({ if (overlay === mine) hideOverlay() }, secs * 1000L)
+    }
+    private fun hideOverlay() { overlay?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }; overlay = null }
 
     /** call window.nl.<name>(json) on the page */
     private fun page(name: String, json: String) {
@@ -73,9 +174,14 @@ class ConsoleActivity : Activity() {
     }
     private fun pushPeers() {
         val o = JSONObject()
-            .put("tvs", JSONArray().apply { Net.tvs().forEach { put(JSONObject().put("name", it.name).put("via", it.via?.title ?: "")) } })
             .put("games", JSONArray().apply { Net.games().forEach { put(JSONObject().put("name", it.name).put("via", it.via?.title ?: "")) } })
         page("peers", o.toString())
+    }
+
+    companion object {
+        const val WATCH = "com.kithe.nightlife.WATCH"
+        const val FREE = "com.kithe.nightlife.FREE"
+        private const val CAPTURE = 41
     }
 
     inner class Bridge {
@@ -84,7 +190,13 @@ class ConsoleActivity : Activity() {
             val v = venue
             when (o.optString("do")) {
                 "tower" -> v?.setTower(o.optJSONArray("blocks") ?: JSONArray())
-                "tv" -> Net.sendTv(o.optJSONObject("state")?.toString() ?: return)
+                "tv" -> { val st = o.optJSONObject("state") ?: return; LiveServer.state = st.toString(); runOnUiThread { tvState(st) } }
+                "watch" -> runOnUiThread { watch(o) }
+                "face" -> runOnUiThread { requestedOrientation = if (o.optBoolean("on")) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+                "capture" -> runOnUiThread {
+                    if (LiveServer.live) return@runOnUiThread
+                    @Suppress("DEPRECATION") startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), CAPTURE)
+                }
                 "picture" -> v?.picture()
                 "placeTower" -> v?.placeTower()
                 "addTv" -> v?.addTv()

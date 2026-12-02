@@ -12,21 +12,20 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Nightlife's connections, all through Kithe Link (CC's call, founder Dec 2 2026: "join all of the communicating forces ...
  * the best and simpler way possible"):
- * - The MC's console is the HOST. TV devices and the games' phones are GUESTS.
- * - Everything rides the bar's Wi-Fi when there is one (TV sticks only have Wi-Fi). Phones also keep Bluetooth, which
- *   passed floors and walls in Link Lab, so a game's result still arrives if a phone is off the Wi-Fi.
+ * - The MC's console is the HOST. The games' phones are GUESTS. (TVs are not on Kithe Link: the MC's phone is cast to a
+ *   TV, or a TV's browser opens LiveServer's page. Founder Dec 2 2026: no TV sticks, route 3 + the browser.)
+ * - The bar's Wi-Fi, and Bluetooth, which passed floors and walls in Link Lab, so a result still arrives off the Wi-Fi.
+ * - A game's WATCH screen on this same phone sends its "free" notice (and its result) by an Android intent, not here.
  *
  * Messages (the app's own bytes inside Kithe Link's DATA frames):
  *   'X' id len json  a game's END RESULT   (game -> console; repeated every 0.4 s until 'Y' id comes back)
  *   'J' id len json  a player SIGNED UP     (game -> console; same repeat-until-confirmed)
  *   'Y' id           confirmed              (console -> game)
- *   'T' len json     what the TVs show      (console -> every TV, every second; the newest simply replaces the last)
  */
 object Net {
     interface Listener {
         fun result(json: String) {}
         fun join(json: String) {}
-        fun tvState(json: String) {}
         fun peersChanged() {}
     }
 
@@ -35,7 +34,6 @@ object Net {
     private val seen = ConcurrentHashMap.newKeySet<Long>()   // (peer, id) already counted: never twice
 
     fun startHost(c: Context) = start(c, Role.HOST, "Console · ${Build.MODEL}", setOf(LinkKind.VENUE_WIFI, LinkKind.BLUETOOTH))
-    fun startTv(c: Context) = start(c, Role.GUEST, "TV · ${Build.MODEL}", setOf(LinkKind.VENUE_WIFI))
 
     private fun start(c: Context, role: Role, name: String, kinds: Set<LinkKind>) {
         if (link != null) return
@@ -52,16 +50,7 @@ object Net {
 
     fun stop() { link?.stop(); link = null }
 
-    /** console -> every TV device (peers whose name starts with "TV") */
-    fun sendTv(json: String) {
-        val l = link ?: return
-        val b = json.toByteArray()
-        val f = ByteBuffer.allocate(5 + b.size).put('T'.code.toByte()).putInt(b.size).put(b).array()
-        for (p in l.peers()) if (p.name.startsWith("TV") && p.via != null) l.send(f, to = p.id)
-    }
-
-    fun tvs() = link?.peers()?.filter { it.name.startsWith("TV") && it.via != null }.orEmpty()
-    fun games() = link?.peers()?.filter { !it.name.startsWith("TV") && it.via != null }.orEmpty()
+    fun games() = link?.peers()?.filter { it.via != null }.orEmpty()
 
     private fun message(from: Long, p: ByteArray) {
         if (p.isEmpty()) return
@@ -76,7 +65,6 @@ object Net {
                     Diary.note("${if (kind == 'X') "RESULT" else "JOIN"} from ${nameOf(from)}: ${json.take(160)}")
                     if (kind == 'X') listener?.result(json) else listener?.join(json)
                 }
-                'T' -> { bb.get(); val n = bb.int; listener?.tvState(String(p, 5, minOf(n, p.size - 5))) }
             }
         } catch (e: Exception) { Diary.note("bad message from ${nameOf(from)}: ${e.javaClass.simpleName}") }
     }

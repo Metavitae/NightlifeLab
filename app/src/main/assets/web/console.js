@@ -50,7 +50,9 @@ let peers = { tvs: [], games: [] };
 let frame = { blocks: [], tvs: [] };
 let setupStep = 1;          // 1 walk, 2 picture, 3 tower, 4 TVs (a new venue)
 let addingTv = false;
-let setupDone = false;     // a new venue stays in setup until the MC taps Done after the TVs
+let setupDone = false;
+let server = { url: "", viewers: 0, live: false };   // the TV page this phone serves on the bar's Wi-Fi
+let face = false;                                    // this phone shows the TV screen (while casting to a TV)     // a new venue stays in setup until the MC taps Done after the TVs
 
 window.nl = {
   venue(v) { venue = Object.assign(venue, v); render(); },
@@ -58,6 +60,15 @@ window.nl = {
   peers(p) { peers = p; renderChips(); if (sheetTab === "tvs") renderPane(); },
   result(r) { onResult(r); },
   join(j) { onJoin(j.game, j.name); },
+  /** the game's WATCH screen finished its celebration: "free to go to the next match" */
+  free(f) {
+    const live = night.phase === "live" && night.cur;
+    if (live && (!f.match || f.match === night.cur.mid)) { const g = night.games.find(x => x.id === night.cur.game); endMatch(g, f.result || null, true); toast("Free", `${g.name} is done. Next: ${slotText(Lineup.next(night))}`); }
+    else { say("free notice for a match that already ended"); save(); }
+    if (face) showFace(true);
+  },
+  watch(w) { if (!w.opened) say(`${w.name || "the game"} has no watch screen on this phone: the TV shows Nightlife's Now playing`); else say(`watch screen opened: ${w.name}`); save(); renderPane(); },
+  server(sv) { server = sv; renderChips(); if (sheetTab === "tvs") renderPane(); },
   miss(what) { toast("Try again", { tower: "No floor or counter found there yet. Walk a little and aim at it again.", tv: "Nothing found there. Aim at the TV screen again.",
     detail: "That picture has too little detail. Pick a busier poster or painting.", picture: "The camera didn't catch it. Hold still and try again." }[what] || "Try again."); },
 };
@@ -89,8 +100,11 @@ function pushTv() {
     winners: night.winnersUntil > now ? night.winners : [], title: night.winnersUntil > now ? night.winnersTitle : "",
     banner: night.banner ? { id: night.banner.id, text: night.banner.text, secs: Math.max(1, Math.round((night.banner.until - now) / 1000)) } : null,
     lineup: order().map(x => ({ name: x.name, players: x.players.length, done: x.finalPlayed })),
+    live: !!server.live,
   };
   android.cmd({ do: "tv", state: st });
+  const fr = $("faceFrame"); if (fr && fr.contentWindow) fr.contentWindow.postMessage(st, "*");
+  renderFaceBar(st);
   return st;
 }
 /** the lower banner on the TVs (founder: "the next one to come as a lower banner, every now and then and right after the end of a match") */
@@ -103,26 +117,42 @@ function nextBannerText() {
 
 function startMatch() {
   const s = Lineup.next(night); if (!s) return;
+  night.seq = (night.seq || 0) + 1; s.mid = "m" + night.seq;
   night.phase = "live"; night.cur = s; night.liveSince = Date.now(); night.lastBanner = Date.now(); night.winnersUntil = 0;
   say(`START ${s.name} · ${s.label}`); save(); pushTower(); pushTv(); render(); flash($("night"));
+  const g = night.games.find(x => x.id === s.game);
+  const weekly = localStorage.getItem("nl.weekly") || "";
+  // the game's own spectator screen opens on this phone (cast to the TV, and the picture the TV page streams)
+  android.cmd({ do: "watch", pkg: g ? g.pkg : "", match: s.mid, code: weekly ? android.dayCode(weekly) : "", name: s.name });
 }
 /** a match ended: counted as it actually happened (a game's result, or the MC tapped "Match over") */
-function endMatch(game, result) {
+function endMatch(game, result, celebrated) {
   const g = game || (night.cur && night.games.find(x => x.id === night.cur.game)); if (!g) return;
   const label = night.cur && night.cur.game === g.id ? night.cur.label : null;
   const r = Lineup.finish(night, g.id, result || null);
   if (!r) { say(`result for ${g.name} ignored: already finished tonight`); save(); return; }
+  const mid = night.cur && night.cur.game === g.id ? night.cur.mid : null;
   if (night.phase === "live" && night.cur && night.cur.game === g.id) { night.phase = "between"; night.cur = null; }
   night.winners = result && result.players ? result.players.filter(p => p.place && p.place <= 3).sort((a, b) => a.place - b.place).slice(0, 3) : [];
   night.winnersTitle = `${g.name} · ${label || (r.final ? "Final" : "Match")} winners`;
-  night.winnersUntil = Date.now() + 25000;
-  say(`END ${g.name}${r.final ? " (final)" : ""}${night.winners.length ? " · winner " + night.winners[0].name : ""}`);
+  // the game already celebrated on the TV (its WATCH screen): straight to what's next; otherwise Nightlife's podium for 25 s
+  night.winnersUntil = celebrated ? 0 : Date.now() + 25000;
+  night.lastEnd = { game: g.id, mid, at: Date.now() };
+  say(`END ${g.name}${r.final ? " (final)" : ""}${night.winners.length ? " · winner " + night.winners[0].name : ""}${celebrated ? " · game says free" : ""}`);
   save(); banner(nextBannerText(), 25); pushTower(); render(); flash($("night"));
 }
 function onResult(r) {
   const g = gameFor(r.game) || (night.phase === "live" && night.cur ? night.games.find(x => x.id === night.cur.game) : null);
   if (!g) { say("a result for an unknown game: " + String(r.game || "?").slice(0, 30)); save(); renderPane(); return; }
-  endMatch(g, r);
+  const live = night.phase === "live" && night.cur && night.cur.game === g.id;
+  const le = night.lastEnd;
+  // the result of the match that just ended (it ended by the game's "free" notice or by Match over): kept, never counted twice
+  if (!live && le && le.game === g.id && Date.now() - le.at < 5 * 60000) {
+    say(`result for ${g.name}'s match that just ended${r.players && r.players[0] ? " · winner " + r.players.slice().sort((a, b) => a.place - b.place)[0].name : ""}`);
+    const gg = night.games.find(x => x.id === g.id); if (gg && !gg.results.includes(r)) gg.results.push(r);
+    save(); renderPane(); return;
+  }
+  endMatch(g, r);   // a live match ended, or a match happened without Start: counted as it happened
 }
 function onJoin(gameName, player) {
   const g = gameFor(gameName); if (!g) return;
@@ -152,9 +182,9 @@ function renderChips() {
   const located = venue.seen;
   $("cVenue").classList.toggle("on", located);
   $("cVenue").lastElementChild.textContent = located ? "Venue" : venue.picture === "saved" ? "Find venue" : "No venue";
-  const n = peers.tvs.length;
+  const n = server.viewers || 0;
   $("cTv").classList.toggle("on", n > 0);
-  $("cTv").lastElementChild.textContent = `${n} TV${n === 1 ? "" : "s"}`;
+  $("cTv").lastElementChild.textContent = n ? `TV page · ${n}` : "TV page";
 }
 
 function guide(step, of, title, text, btns, opts) {
@@ -206,6 +236,7 @@ function renderNight() {
   const add = (label, cls, fn, dis) => { const e = document.createElement("button"); e.className = "btn stepped " + cls; e.textContent = label; e.onclick = fn; e.disabled = !!dis; b.appendChild(e); };
   if (live) add("Match over", "dark", () => endMatch(null, null));
   else add(nx ? `Start · ${nx.name}` : "No match ready", "hot", startMatch, !nx);
+  add("TV screen", "", () => showFace(true));
 }
 
 /* labels next to the tower's blocks and the TVs, at the screen points Android projects for them */
@@ -236,6 +267,22 @@ function placeLabels() {
     e.style.left = t.x + "px"; e.style.top = t.y + "px";
   }
   for (const e of [...host.children]) if (!want.has(e.dataset.k)) e.remove();
+}
+
+/* ---------------------------------------------------------------- the TV screen on this phone (while it's cast to a TV) */
+function showFace(on) {
+  face = on; $("face").style.display = on ? "block" : "none";
+  android.cmd({ do: "face", on });
+  if (on) { pushTv(); Pixel.reveal($("face"), { size: 28, ms: 260, color: "#14110F" }); }
+}
+function renderFaceBar(st) {
+  const b = $("faceBar"); if (!b) return;
+  const nx = Lineup.next(night), live = night.phase === "live";
+  b.innerHTML = "";
+  const add = (label, cls, fn) => { const e = document.createElement("button"); e.className = "btn stepped " + cls; e.textContent = label; e.onclick = fn; b.appendChild(e); };
+  if (live) add("Match over", "dark", () => endMatch(null, null));
+  else if (nx) add(`Start · ${nx.name}`, "hot", startMatch);
+  add("Console", "", () => showFace(false));
 }
 
 /* ---------------------------------------------------------------- the sheet */
@@ -281,14 +328,23 @@ function renderPane() {
       <div class="sec"><button class="btn stepped ${armed === "new" ? "dark" : ""}" id="newNight">${armed === "new" ? "Tap again: clear tonight" : "New night"}</button></div>`;
     $("newNight").onclick = () => twoTap("new", () => { night = freshNight(); save(); pushTower(); pushTv(); render(); });
   } else if (sheetTab === "tvs") {
-    const dev = peers.tvs.map(t => `<div class="item"><div class="sw band stepped"></div><div><div class="t">${esc(t.name)}</div><div class="s">connected · ${esc(t.via || "")}</div></div><div></div></div>`).join("");
     const pins = venue.tvs.map(t => `<div class="item"><div class="sw stepped" style="background:var(--ink)"></div><div><div class="t">${esc(t.name)}</div><div class="s">pinned in the room</div></div>
       <button class="btn stepped" data-rm="${t.id}">${armed === "rm" + t.id ? "Tap again" : "Remove"}</button></div>`).join("");
-    p.innerHTML = `<div class="sec"><h3>TV devices showing Nightlife</h3>${dev || '<p class="note">None yet. On the TV device open Nightlife Lab and pick "TV".</p>'}</div>
+    p.innerHTML = `<div class="sec"><h3>1 · Cast this phone to the TV</h3>
+        <p class="note">Android's Cast button (quick settings), pick the TV. Then tap TV screen: between matches the TV shows what's next, during a match the game's own picture.</p>
+        <div style="margin-top:12px"><button class="btn hot stepped" id="faceOn">TV screen</button></div></div>
+      <div class="sec"><h3>2 · Or the TV's web browser</h3>
+        ${server.url ? `<div class="big stepped" style="font-size:22px">${esc(server.url.replace(/^http:\/\//, ""))}</div>
+          <p class="note">Type this in the TV's browser (same Wi-Fi). ${server.viewers ? server.viewers + " watching now." : "Nobody watching yet."}</p>`
+          : `<p class="note">This phone isn't on a Wi-Fi network yet.</p>`}
+        <p class="note">Live picture of the match: ${server.live ? "ON" : "off"}${server.live ? "" : " — Android asks once a night; choose the whole screen."}</p>
+        ${server.live ? "" : `<div style="margin-top:12px"><button class="btn hot stepped" id="capture">Send the live picture</button></div>`}</div>
       <div class="sec"><h3>TVs pinned in the room</h3>${pins || '<p class="note">None pinned.</p>'}
-        <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap"><button class="btn hot stepped" id="addTv">Pin another TV</button>
+        <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap"><button class="btn stepped" id="addTv">Pin another TV</button>
         <button class="btn stepped" id="forget">${armed === "forget" ? "Tap again: new scan" : "Scan the venue again"}</button></div></div>`;
     p.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => twoTap("rm" + b.dataset.rm, () => android.cmd({ do: "removeTv", id: +b.dataset.rm })));
+    $("faceOn").onclick = () => { closeSheet(); showFace(true); };
+    if ($("capture")) $("capture").onclick = () => android.cmd({ do: "capture" });
     $("addTv").onclick = () => { addingTv = true; closeSheet(); render(); };
     $("forget").onclick = () => twoTap("forget", () => { android.cmd({ do: "forget" }); setupStep = 1; setupDone = false; closeSheet(); });
   } else {
@@ -331,6 +387,7 @@ function simAndroid() {
     nl.frame({ blocks: o.map((g, i) => ({ id: g.id, x: W * 0.36, y: H * 0.62 - i * 44, vis: true })),
                tvs: venue.tvs.map((t, i) => ({ id: t.id, x: W * (0.3 + i * 0.4), y: H * 0.2, vis: true })) });
   }, 200);
+  setTimeout(() => nl.server({ url: "http://192.168.1.74:8088", viewers: 1, live: false }), 80);
   return { cmd: o => { if (o.do !== "tv" && o.do !== "tower") console.log("NLB.cmd", JSON.stringify(o)); window.lastTv = o.do === "tv" ? o.state : window.lastTv; },
            dayCode: w => String(Math.abs([...(w + today())].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)) % 10000).padStart(4, "0") };
 }
