@@ -1,0 +1,338 @@
+/* Nightlife console (Lab 0.1). The MC's phone: the bar seen through the camera, the night's lineup as a pixel tower
+ * standing at the MC's spot, the bar's TVs pinned where they hang. Flat sheet for codes, lineup, TVs and tests.
+ * Talks to Android through window.NLB (ConsoleActivity); on a computer (?sim) a stand-in plays Android's part.
+ */
+"use strict";
+const $ = id => document.getElementById(id);
+const SIM = !window.NLB;
+
+/* ---------------------------------------------------------------- the games (Kithe NL series, Dec 2 2026)
+   perMatch = players in one match: a first guess per game, to be replaced by each game's own answer. */
+const CATALOG = [
+  ["marblation", "Marblation", 4, "com.metavitae.marblation"],
+  ["sixsuns", "Six Suns GP", 6, "com.metavitae.impossiblerace"],
+  ["casino", "Classic Casino", 6, "com.metavitae.classiccasino"],
+  ["thehunt", "The Hunt", 4, "com.metavitae.thehunt"],
+  ["rumble", "Rivets & Ropes", 2, "com.metavitae.rumble"],
+  ["camufauna", "Camufauna", 4, "com.metavitae.camufauna"],
+  ["artar", "ARTAR.io", 2, "com.metavitae.artar"],
+  ["artifire", "ARtifire", 4, "com.metavitae.artifire"],
+  ["beerfly", "Beerfly", 8, "com.metavitae.beerfly"],
+  ["wizzar", "WIZZAR", 2, "com.metavitae.wizzar"],
+];
+const slug = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+function gameFor(any) {
+  const k = slug(any);
+  return night.games.find(g => g.id === k || slug(g.name) === k || slug(g.pkg) === k || (k && slug(g.name).startsWith(k))) || null;
+}
+
+/* ---------------------------------------------------------------- the night (kept on the phone; survives closing the app) */
+const KEY = "nl.night.v1";
+function today() { const d = new Date(Date.now() - 6 * 3600e3); return d.toISOString().slice(0, 10); }   // Lab: a bar day starts at 06:00
+function freshNight() {
+  return { day: today(), games: CATALOG.map(([id, name, per, pkg]) => Lineup.newGame(id, name, per, pkg)),
+           phase: "between", cur: null, liveSince: 0, winners: [], winnersUntil: 0, lastBanner: 0, bannerSeq: 1, banner: null, log: [] };
+}
+let night;
+try { night = JSON.parse(localStorage.getItem(KEY)); } catch (e) { night = null; }
+if (!night || !night.games) night = freshNight();
+for (const [id, name, per, pkg] of CATALOG) if (!night.games.find(g => g.id === id)) night.games.push(Lineup.newGame(id, name, per, pkg));
+const save = () => localStorage.setItem(KEY, JSON.stringify(night));
+const say = t => { night.log.unshift(new Date().toTimeString().slice(0, 8) + "  " + t); night.log.length = Math.min(night.log.length, 60); };
+
+/* ---------------------------------------------------------------- Android (or the computer stand-in) */
+const android = SIM ? simAndroid() : {
+  cmd: o => NLB.cmd(JSON.stringify(o)),
+  dayCode: w => NLB.dayCode(w || "", today()),
+};
+let venue = { tracking: false, planes: 0, picture: "none", seen: false, tower: false, tvs: [] };
+let peers = { tvs: [], games: [] };
+let frame = { blocks: [], tvs: [] };
+let setupStep = 1;          // 1 walk, 2 picture, 3 tower, 4 TVs (a new venue)
+let addingTv = false;
+let setupDone = false;     // a new venue stays in setup until the MC taps Done after the TVs
+
+window.nl = {
+  venue(v) { venue = Object.assign(venue, v); render(); },
+  frame(f) { frame = f; placeLabels(); },
+  peers(p) { peers = p; renderChips(); if (sheetTab === "tvs") renderPane(); },
+  result(r) { onResult(r); },
+  join(j) { onJoin(j.game, j.name); },
+  miss(what) { toast("Try again", { tower: "No floor or counter found there yet. Walk a little and aim at it again.", tv: "Nothing found there. Aim at the TV screen again.",
+    detail: "That picture has too little detail. Pick a busier poster or painting.", picture: "The camera didn't catch it. Hold still and try again." }[what] || "Try again."); },
+};
+
+/* ---------------------------------------------------------------- the lineup and the TVs */
+function order() { return Lineup.ranked(night); }
+function current() { return night.phase === "live" ? night.cur : Lineup.next(night); }
+function colourOf(i, n) { return ["var(--p1)", "var(--p2)", "var(--p3)", "var(--p4)", "var(--p5)"][n <= 1 ? 4 : Math.round(i / (n - 1) * 4)]; }
+function slotText(s) { return s ? `${s.name} · ${s.label}` : "Nothing yet: players pick their games"; }
+
+function pushTower() {
+  const o = order(), live = night.phase === "live" && night.cur ? night.cur.game : null, nx = Lineup.next(night);
+  android.cmd({ do: "tower", blocks: o.map((g, i) => ({ id: g.id, players: g.players.length, c: n5(i, o.length),
+    state: g.finalPlayed ? "done" : g.id === live ? "now" : (nx && nx.game === g.id && !live) ? "next" : "wait" })) });
+}
+const n5 = (i, n) => n <= 1 ? 4 : Math.round(i / (n - 1) * 4);
+
+/** what every TV shows; Android sends it to the TV devices every second */
+function pushTv() {
+  const now = Date.now();
+  const cur = night.phase === "live" ? night.cur : null;
+  const nx = cur ? Lineup.after(night, cur) : Lineup.next(night);
+  const g = cur && night.games.find(x => x.id === cur.game);
+  if (night.banner && night.banner.until < now) night.banner = null;
+  const st = {
+    v: 1, phase: night.phase === "live" ? "live" : (night.winnersUntil > now ? "winners" : "between"),
+    now: cur ? { game: cur.game, name: cur.name, label: cur.label, pkg: g ? g.pkg : "" } : null,
+    next: nx ? { name: nx.name, label: nx.label, finale: nx.finale } : null,
+    winners: night.winnersUntil > now ? night.winners : [], title: night.winnersUntil > now ? night.winnersTitle : "",
+    banner: night.banner ? { id: night.banner.id, text: night.banner.text, secs: Math.max(1, Math.round((night.banner.until - now) / 1000)) } : null,
+    lineup: order().map(x => ({ name: x.name, players: x.players.length, done: x.finalPlayed })),
+  };
+  android.cmd({ do: "tv", state: st });
+  return st;
+}
+/** the lower banner on the TVs (founder: "the next one to come as a lower banner, every now and then and right after the end of a match") */
+function banner(text, secs) { night.banner = { id: night.bannerSeq++, text, until: Date.now() + secs * 1000 }; night.lastBanner = Date.now(); save(); pushTv(); }
+function nextBannerText() {
+  const cur = night.phase === "live" ? night.cur : null;
+  const nx = cur ? Lineup.after(night, cur) : Lineup.next(night);
+  return nx ? `Next · ${nx.name} · ${nx.label}` : "That was the last competition tonight";
+}
+
+function startMatch() {
+  const s = Lineup.next(night); if (!s) return;
+  night.phase = "live"; night.cur = s; night.liveSince = Date.now(); night.lastBanner = Date.now(); night.winnersUntil = 0;
+  say(`START ${s.name} · ${s.label}`); save(); pushTower(); pushTv(); render(); flash($("night"));
+}
+/** a match ended: counted as it actually happened (a game's result, or the MC tapped "Match over") */
+function endMatch(game, result) {
+  const g = game || (night.cur && night.games.find(x => x.id === night.cur.game)); if (!g) return;
+  const label = night.cur && night.cur.game === g.id ? night.cur.label : null;
+  const r = Lineup.finish(night, g.id, result || null);
+  if (!r) { say(`result for ${g.name} ignored: already finished tonight`); save(); return; }
+  if (night.phase === "live" && night.cur && night.cur.game === g.id) { night.phase = "between"; night.cur = null; }
+  night.winners = result && result.players ? result.players.filter(p => p.place && p.place <= 3).sort((a, b) => a.place - b.place).slice(0, 3) : [];
+  night.winnersTitle = `${g.name} · ${label || (r.final ? "Final" : "Match")} winners`;
+  night.winnersUntil = Date.now() + 25000;
+  say(`END ${g.name}${r.final ? " (final)" : ""}${night.winners.length ? " · winner " + night.winners[0].name : ""}`);
+  save(); banner(nextBannerText(), 25); pushTower(); render(); flash($("night"));
+}
+function onResult(r) {
+  const g = gameFor(r.game) || (night.phase === "live" && night.cur ? night.games.find(x => x.id === night.cur.game) : null);
+  if (!g) { say("a result for an unknown game: " + String(r.game || "?").slice(0, 30)); save(); renderPane(); return; }
+  endMatch(g, r);
+}
+function onJoin(gameName, player) {
+  const g = gameFor(gameName); if (!g) return;
+  if (g.finalPlayed) { say(`JOIN ${g.name}: ${player}, but it was already played tonight`); save(); toast("Sign-up", `${g.name} was already played tonight`); renderPane(); return; }
+  const ch = Lineup.join(night, g.id, player || "Player", Date.now()); if (!ch) return;
+  say(`JOIN ${g.name}: ${player} (${ch.players})`);
+  let msg = null;
+  if (ch.climbed && ch.isFinale) msg = `${g.name} climbs to THE BIG FINALE`;
+  else if (ch.climbed) msg = `${g.name} climbs the lineup`;
+  if (ch.moreRounds > 0) msg = (msg ? msg + " · " : `${g.name}: `) + `${ch.moreRounds === 1 ? "one more round" : ch.moreRounds + " more rounds"} tonight`;
+  if (ch.players === Lineup.MIN_PLAYERS) msg = `${g.name} joins tonight's competitions`;
+  save(); pushTower();
+  if (msg) { toast("Lineup", msg); banner(msg, 10); } else pushTv();
+  render();
+}
+
+/* every second: the TVs' timed parts (banner every 90 s while a match is live; winners for 25 s after it) */
+setInterval(() => {
+  const now = Date.now();
+  if (night.phase === "live" && now - night.lastBanner > 90000) banner(nextBannerText(), 12);
+  else pushTv();
+  if (night.winnersUntil && now > night.winnersUntil) { night.winnersUntil = 0; save(); render(); }
+}, 1000);
+
+/* ---------------------------------------------------------------- screen */
+function renderChips() {
+  const located = venue.seen;
+  $("cVenue").classList.toggle("on", located);
+  $("cVenue").lastElementChild.textContent = located ? "Venue" : venue.picture === "saved" ? "Find venue" : "No venue";
+  const n = peers.tvs.length;
+  $("cTv").classList.toggle("on", n > 0);
+  $("cTv").lastElementChild.textContent = `${n} TV${n === 1 ? "" : "s"}`;
+}
+
+function guide(step, of, title, text, btns, opts) {
+  $("guide").style.display = ""; $("night").style.display = "none";
+  $("gStep").textContent = of ? `Step ${step} of ${of}` : step;
+  $("gTitle").textContent = title; $("gText").textContent = text;
+  const b = $("gBtns"); b.innerHTML = "";
+  for (const [label, cls, fn, dis] of btns) { const e = document.createElement("button"); e.className = "btn stepped " + (cls || ""); e.textContent = label; e.disabled = !!dis; e.onclick = fn; b.appendChild(e); }
+  $("square").style.display = opts && opts.square ? "block" : "none";
+  $("aim").style.display = opts && opts.aim ? "block" : "none";
+}
+
+function render() {
+  renderChips();
+  if (venue.failed) { guide("Can't start", 0, "Google AR didn't start", "This phone needs Google Play Services for AR. The diary has the reason: " + venue.failed + ".", []); return; }
+  const newVenue = venue.picture === "none" || venue.picture === "learning" || (venue.picture === "learned" && !setupDone);
+  if (venue.picture === "saved" && !venue.seen) {
+    setupStep = 0; addingTv = false;
+    guide("Tonight", 0, "Look at the venue picture", "Point the phone at the bar's picture so the console finds the room.",
+      [["Start over", "", () => { android.cmd({ do: "forget" }); setupStep = 1; setupDone = false; }]], { square: true });
+  } else if (newVenue || addingTv) {
+    if (setupStep < 1 && !addingTv) setupStep = 1;
+    if (addingTv) setupStep = 4;
+    if (setupStep === 1) guide(1, 4, "Walk around the bar", `Slowly, pointing at the floor, the counters and the walls. Surfaces found: ${venue.planes}.`,
+      [["Next", "hot", () => { setupStep = 2; render(); }, venue.planes < 1]]);
+    else if (setupStep === 2) guide(2, 4, venue.picture === "learning" ? "Hold still…" : "Photograph the venue picture",
+      venue.picture === "learning" ? "Learning the picture. Keep it inside the square." : "A poster or painting that never moves, with lots of detail. Fill the square with it.",
+      [["Remember this picture", "hot", () => android.cmd({ do: "picture" }), venue.picture === "learning"], ["Back", "", () => { setupStep = 1; render(); }]], { square: true });
+    else if (setupStep === 3) guide(3, 4, "Where does the lineup stand?", "Aim at the counter or floor near the MC's spot, then tap Place.",
+      [["Place it here", "hot", () => android.cmd({ do: "placeTower" })]], { aim: true });
+    else guide(4, 4, "Point at each TV", `Aim at a TV screen and tap Add TV. TVs pinned: ${venue.tvs.length}.`,
+      [["Add TV", "hot", () => android.cmd({ do: "addTv" })], ["Done", "", () => { addingTv = false; setupDone = true; setupStep = 0; render(); }, !venue.tvs.length]], { aim: true });
+    if (venue.picture === "learned" && setupStep === 2) { setupStep = 3; render(); }
+    if (venue.tower && setupStep === 3) { setupStep = 4; render(); }
+  } else {
+    $("guide").style.display = "none"; $("square").style.display = "none"; $("aim").style.display = "none";
+    $("night").style.display = "block";
+    renderNight();
+  }
+  if (sheetOpen) renderPane();
+}
+
+function renderNight() {
+  const live = night.phase === "live" ? night.cur : null;
+  const nx = live ? Lineup.after(night, live) : Lineup.next(night);
+  $("nowV").innerHTML = live ? `${esc(live.name)}<small>${esc(live.label)} · live</small>` : (night.winnersUntil > Date.now() ? `${esc(night.winnersTitle || "Winners")}<small>on the TVs</small>` : "Between matches");
+  $("nextV").textContent = slotText(nx);
+  const b = $("nightBtns"); b.innerHTML = "";
+  const add = (label, cls, fn, dis) => { const e = document.createElement("button"); e.className = "btn stepped " + cls; e.textContent = label; e.onclick = fn; e.disabled = !!dis; b.appendChild(e); };
+  if (live) add("Match over", "dark", () => endMatch(null, null));
+  else add(nx ? `Start · ${nx.name}` : "No match ready", "hot", startMatch, !nx);
+}
+
+/* labels next to the tower's blocks and the TVs, at the screen points Android projects for them */
+function placeLabels() {
+  const host = $("labels"), o = order(), live = night.phase === "live" && night.cur ? night.cur.game : null, nx = Lineup.next(night);
+  const want = new Set();
+  for (const b of frame.blocks || []) {
+    const g = night.games.find(x => x.id === b.id); if (!g) continue;
+    const key = "b-" + b.id; want.add(key);
+    let e = host.querySelector(`[data-k="${key}"]`);
+    if (!e) { e = document.createElement("div"); e.dataset.k = key; e.className = "lab stepped"; e.innerHTML = '<div class="sw"></div><div><div class="t"></div><div class="s"></div></div>'; e.onclick = () => openSheet("lineup"); host.appendChild(e); }
+    const i = o.indexOf(g), last = i === o.length - 1;
+    e.querySelector(".sw").style.background = colourOf(i, o.length);
+    e.querySelector(".t").textContent = g.name;
+    e.querySelector(".s").textContent = g.finalPlayed ? "done tonight" : `${g.players.length} players · ${g.id === live ? "now" : nx && nx.game === g.id ? "next" : (last ? "big finale" : `#${i + 1}`)}`;
+    e.classList.toggle("now", g.id === live); e.classList.toggle("done", g.finalPlayed); e.classList.toggle("hidden", !b.vis);
+    e.style.left = b.x + "px"; e.style.top = b.y + "px";
+  }
+  for (const t of frame.tvs || []) {
+    const key = "t-" + t.id; want.add(key);
+    let e = host.querySelector(`[data-k="${key}"]`);
+    if (!e) { e = document.createElement("div"); e.dataset.k = key; e.className = "lab tv stepped"; e.innerHTML = '<div class="sw band"></div><div><div class="t"></div><div class="s"></div></div>'; e.onclick = () => openSheet("tvs"); host.appendChild(e); }
+    const tv = venue.tvs.find(x => x.id === t.id);
+    e.querySelector(".t").textContent = tv ? tv.name : "TV";
+    const st = night.phase === "live" && night.cur ? `live · ${night.cur.name}` : night.winnersUntil > Date.now() ? "winners" : "next up";
+    e.querySelector(".s").textContent = st;
+    e.classList.toggle("hidden", !t.vis);
+    e.style.left = t.x + "px"; e.style.top = t.y + "px";
+  }
+  for (const e of [...host.children]) if (!want.has(e.dataset.k)) e.remove();
+}
+
+/* ---------------------------------------------------------------- the sheet */
+let sheetOpen = false, sheetTab = "codes";
+const TABS = [["codes", "Codes"], ["lineup", "Lineup"], ["tvs", "TVs"], ["test", "Test"]];
+function openSheet(tab) { sheetTab = tab || sheetTab; sheetOpen = true; $("sheet").classList.add("open"); renderPane(); }
+function closeSheet() { sheetOpen = false; $("sheet").classList.remove("open"); }
+$("handle").onclick = () => openSheet();
+function renderTabs() {
+  const t = $("tabs"); t.innerHTML = "";
+  for (const [k, label] of TABS) { const b = document.createElement("button"); b.className = "stepped"; b.role = "tab"; b.textContent = label; b.setAttribute("aria-selected", k === sheetTab); b.onclick = () => { sheetTab = k; renderPane(); }; t.appendChild(b); }
+  const x = document.createElement("button"); x.className = "x stepped"; x.textContent = "Close"; x.onclick = closeSheet; t.appendChild(x);
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let armed = null;   // a two-tap button waiting for its second tap
+function twoTap(id, fn) { if (armed === id) { armed = null; fn(); } else { armed = id; setTimeout(() => { if (armed === id) { armed = null; renderPane(); } }, 3000); } renderPane(); }
+
+function renderPane() {
+  renderTabs();
+  const p = $("pane");
+  if (sheetTab === "codes") {
+    const weekly = localStorage.getItem("nl.weekly") || "";
+    const code = weekly ? android.dayCode(weekly) : "";
+    p.innerHTML = `
+      <div class="sec"><h3>Today's player code</h3>
+        ${code ? `<div class="big stepped">${esc(code)}</div><p class="note">Say it aloud and show it. Players type it in their game. It changes every day at 6:00.</p>`
+               : `<p class="note">Enter this week's code from Kithe first.</p>`}</div>
+      <div class="sec"><h3>This week's code from Kithe</h3>
+        <input class="f stepped" id="weekly" maxlength="12" placeholder="8 letters" value="${esc(weekly)}" autocomplete="off" autocapitalize="characters">
+        <p class="note">Lab: not checked with Kithe yet; any 8 letters or numbers work.</p>
+        <div style="margin-top:12px"><button class="btn hot stepped" id="saveWeekly">Save</button></div></div>
+      <div class="sec"><h3>QR to the games</h3><p class="note">Comes when the games page exists.</p></div>`;
+    $("saveWeekly").onclick = () => { const v = $("weekly").value.trim().toUpperCase(); if (v.length < 8) { $("weekly").focus(); return; } localStorage.setItem("nl.weekly", v); renderPane(); };
+  } else if (sheetTab === "lineup") {
+    const o = order(), cur = current();
+    const rows = o.map((g, i) => `<div class="item"><div class="sw stepped" style="background:${colourOf(i, o.length)}"></div>
+      <div><div class="t">${i + 1}. ${esc(g.name)} ${i === o.length - 1 ? '<span class="pill">Finale</span>' : ""}</div>
+      <div class="s">${g.players.length} players · ${g.finalPlayed ? "done" : `${g.qualsPlayed + (g.finalPlayed ? 1 : 0)} of ${Lineup.matchesTotal(g)} played`}${cur && cur.game === g.id ? " · " + (night.phase === "live" ? "now" : "next") : ""}</div></div><div></div></div>`).join("");
+    const waiting = night.games.filter(g => g.players.length === 1).map(g => esc(g.name)).join(", ");
+    p.innerHTML = `<div class="sec"><h3>Tonight's order (first to big finale)</h3>${rows || '<p class="note">No game has 2 players yet.</p>'}
+      ${waiting ? `<p class="note">Waiting for a second player: ${waiting}.</p>` : ""}</div>
+      <div class="sec"><h3>What happened</h3><p class="note" style="white-space:pre-line">${esc(night.log.slice(0, 12).join("\n")) || "Nothing yet."}</p></div>
+      <div class="sec"><button class="btn stepped ${armed === "new" ? "dark" : ""}" id="newNight">${armed === "new" ? "Tap again: clear tonight" : "New night"}</button></div>`;
+    $("newNight").onclick = () => twoTap("new", () => { night = freshNight(); save(); pushTower(); pushTv(); render(); });
+  } else if (sheetTab === "tvs") {
+    const dev = peers.tvs.map(t => `<div class="item"><div class="sw band stepped"></div><div><div class="t">${esc(t.name)}</div><div class="s">connected · ${esc(t.via || "")}</div></div><div></div></div>`).join("");
+    const pins = venue.tvs.map(t => `<div class="item"><div class="sw stepped" style="background:var(--ink)"></div><div><div class="t">${esc(t.name)}</div><div class="s">pinned in the room</div></div>
+      <button class="btn stepped" data-rm="${t.id}">${armed === "rm" + t.id ? "Tap again" : "Remove"}</button></div>`).join("");
+    p.innerHTML = `<div class="sec"><h3>TV devices showing Nightlife</h3>${dev || '<p class="note">None yet. On the TV device open Nightlife Lab and pick "TV".</p>'}</div>
+      <div class="sec"><h3>TVs pinned in the room</h3>${pins || '<p class="note">None pinned.</p>'}
+        <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap"><button class="btn hot stepped" id="addTv">Pin another TV</button>
+        <button class="btn stepped" id="forget">${armed === "forget" ? "Tap again: new scan" : "Scan the venue again"}</button></div></div>`;
+    p.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => twoTap("rm" + b.dataset.rm, () => android.cmd({ do: "removeTv", id: +b.dataset.rm })));
+    $("addTv").onclick = () => { addingTv = true; closeSheet(); render(); };
+    $("forget").onclick = () => twoTap("forget", () => { android.cmd({ do: "forget" }); setupStep = 1; setupDone = false; closeSheet(); });
+  } else {
+    const names = ["Ana", "Leo", "Mia", "Sam", "Iris", "Teo", "Luz", "Max", "Eva", "Gus", "Noa", "Ray"];
+    const rows = night.games.map(g => `<div class="item"><div class="sw stepped" style="background:var(--cream2)"></div><div><div class="t">${esc(g.name)}</div><div class="s">${g.players.length} players · ${g.perMatch} per match (guess)</div></div>
+      <button class="btn stepped" data-join="${g.id}">+1 player</button></div>`).join("");
+    p.innerHTML = `<div class="sec"><h3>Pretend players sign up</h3><p class="note">Until the games send real sign-ups.</p>${rows}</div>
+      <div class="sec"><h3>Pretend a result arrives</h3><button class="btn hot stepped" id="fakeRes" ${night.phase === "live" ? "" : "disabled"}>Result for the live match</button>
+      <p class="note">Real results come from the games through Kithe Link (Link Lab's result test works too).</p></div>`;
+    p.querySelectorAll("[data-join]").forEach(b => b.onclick = () => { const g = night.games.find(x => x.id === b.dataset.join); onJoin(g.name, names[g.players.length % names.length] + (g.players.length >= names.length ? g.players.length : "")); renderPane(); });
+    $("fakeRes").onclick = () => { const g = night.games.find(x => x.id === night.cur.game); const ps = g.players.slice(0, g.perMatch); onResult({ game: g.id, players: ps.map((n, i) => ({ name: n, place: i + 1 })) }); renderPane(); };
+  }
+}
+
+/* ---------------------------------------------------------------- announcements and pixel moments */
+let toastT = 0;
+function toast(k, t) {
+  $("toastK").textContent = k; $("toastT").textContent = t;
+  const e = $("toast"); e.style.display = "block"; Pixel.reveal(e, { size: 12, ms: 220, color: "var(--p3)" });
+  clearTimeout(toastT); toastT = setTimeout(() => (e.style.display = "none"), 4000);
+}
+function flash(el) { if (el && el.offsetParent) Pixel.reveal(el, { size: 14, ms: 240, color: "var(--p2)" }); }
+
+/* ---------------------------------------------------------------- computer stand-in for Android (?sim) */
+function simAndroid() {
+  document.body.classList.add("sim");
+  const q = new URLSearchParams(location.search);
+  setTimeout(() => {
+    if (q.get("sim") === "ready") { nl.venue({ tracking: true, planes: 6, picture: "saved", seen: true, tower: true, tvs: [{ id: 1, name: "TV 1" }, { id: 2, name: "TV 2" }] }); nl.peers({ tvs: [{ name: "TV · POCO", via: "venue Wi-Fi" }], games: [] }); }
+    else nl.venue({ tracking: true, planes: q.get("sim") === "new" ? 0 : 3 });
+  }, 50);
+  if (q.get("sim") === "ready" && !localStorage.getItem("nl.simSeeded")) {
+    localStorage.setItem("nl.simSeeded", "1");
+    const seed = { marblation: 9, rumble: 5, casino: 2, beerfly: 3, camufauna: 1 };
+    let t = 1; for (const [id, k] of Object.entries(seed)) for (let i = 0; i < k; i++) Lineup.join(night, id, id + i, t++);
+    save();
+  }
+  setInterval(() => {   // fake projections: the tower stands left of centre, TVs up high
+    const o = order(), W = innerWidth, H = innerHeight;
+    nl.frame({ blocks: o.map((g, i) => ({ id: g.id, x: W * 0.36, y: H * 0.62 - i * 44, vis: true })),
+               tvs: venue.tvs.map((t, i) => ({ id: t.id, x: W * (0.3 + i * 0.4), y: H * 0.2, vis: true })) });
+  }, 200);
+  return { cmd: o => { if (o.do !== "tv" && o.do !== "tower") console.log("NLB.cmd", JSON.stringify(o)); window.lastTv = o.do === "tv" ? o.state : window.lastTv; },
+           dayCode: w => String(Math.abs([...(w + today())].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)) % 10000).padStart(4, "0") };
+}
+
+render(); pushTower(); pushTv();

@@ -1,0 +1,6 @@
+build/
+.gradle/
+local.properties
+*.apk
+.idea/
+app/src/main/assets/web/fonts/

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nightlife TV</title>
+<link rel="stylesheet" href="pixel.css">
+<style>
+  /* Seen from across a bar by distracted people: one big thing at a time, the next one in a lower banner. */
+  html, body { height: 100%; overflow: hidden; background: var(--night); color: var(--cream); }
+  #stage { position: fixed; inset: 0; display: grid; grid-template-columns: 1fr minmax(200px, 24vw); }
+  #main { padding: 6vh 5vw 18vh; display: flex; flex-direction: column; justify-content: center; position: relative; }
+  #brand { position: absolute; top: 4vh; inset-inline-start: 5vw; font: 700 1.6vw/1 "Silk", monospace; text-transform: uppercase; letter-spacing: 0.06em; }
+  #brand b { background: var(--band); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .kick { font: 700 2.1vw/1.1 "Silk", monospace; text-transform: uppercase; letter-spacing: 0.06em; color: var(--p2); display: flex; align-items: center; gap: 1vw; }
+  .kick i { width: 1.4vw; height: 1.4vw; background: var(--p5); display: inline-block; animation: blink 1.2s steps(2, jump-none) infinite; }
+  @keyframes blink { 50% { opacity: 0.2; } }
+  .name { font: 700 8.5vw/0.95 "Grot", sans-serif; letter-spacing: -0.02em; margin: 2vh 0 1.5vh; overflow-wrap: anywhere; }
+  .label { font: 700 2.6vw/1.1 "Silk", monospace; text-transform: uppercase; display: inline-block; padding: 1vh 1.2vw; background: var(--cream); color: var(--ink); align-self: flex-start; }
+  .label.finale { background: var(--band); }
+  .sub { font: 500 1.8vw/1.3 "Grot", sans-serif; color: var(--cream2); margin-top: 2vh; opacity: 0.85; }
+
+  /* the lineup ladder: tonight's order as pixel blocks, the finale on top */
+  #side { padding: 6vh 2.2vw 18vh 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.8vh; }
+  #side h4 { margin: 0 0 1vh; font: 700 1.1vw/1 "Silk", monospace; text-transform: uppercase; color: var(--cream2); opacity: 0.7; }
+  .rung { display: flex; align-items: center; gap: 0.8vw; padding: 1vh 1vw; background: #2A231E; font: 700 1.35vw/1.15 "Grot", sans-serif; }
+  .rung .sw { width: 1.1vw; align-self: stretch; }
+  .rung .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rung .c { font: 1vw/1 "Silk", monospace; color: var(--cream2); }
+  .rung.done { opacity: 0.4; } .rung.now { background: var(--cream); color: var(--ink); } .rung.now .c { color: var(--ink2); }
+
+  /* winners: a pixel podium */
+  #podium { display: flex; align-items: flex-end; gap: 2vw; margin-top: 4vh; }
+  .step { display: flex; flex-direction: column; align-items: center; gap: 1.2vh; width: 16vw; }
+  .step .who { font: 700 2.6vw/1.1 "Grot", sans-serif; text-align: center; overflow-wrap: anywhere; }
+  .step .blk { width: 100%; display: flex; align-items: flex-start; justify-content: center; padding-top: 1.5vh; font: 700 3vw/1 "Silk", monospace; color: var(--ink); }
+  .step.p1 .blk { height: 26vh; background: var(--band-v); } .step.p2 .blk { height: 18vh; background: var(--p2); } .step.p3 .blk { height: 12vh; background: var(--p3); }
+  #confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #confetti i { position: absolute; top: -3vh; width: 1.2vw; height: 1.2vw; animation: fall linear forwards; }
+  @keyframes fall { to { transform: translateY(115vh); } }
+
+  /* the lower banner (founder: "the next one to come as a lower banner, every now and then and right after the end of a match") */
+  #banner { position: fixed; inset-inline: 0; bottom: 0; transform: translateY(105%); transition: transform 260ms var(--ease-out); }
+  #banner.show { transform: translateY(0); }
+  #banner .stairs { height: 1.2vh; }
+  #banner .band { height: 0.9vh; }
+  #bannerIn { background: var(--cream); color: var(--ink); padding: 2.4vh 5vw; display: flex; align-items: center; gap: 2vw; }
+  #bannerIn .k { font: 700 1.6vw/1 "Silk", monospace; text-transform: uppercase; padding: 1vh 1vw; background: var(--ink); color: var(--p1); flex: none; }
+  #bannerIn .t { font: 700 3.2vw/1.1 "Grot", sans-serif; }
+  #bottomBand { position: fixed; inset-inline: 0; bottom: 0; height: 1.2vh; background: var(--band); }
+
+  #wait { position: fixed; inset: 0; display: none; place-items: center; text-align: center; font: 700 2vw/1.4 "Silk", monospace; text-transform: uppercase; color: var(--cream2); }
+  @media (prefers-reduced-motion: reduce) { .kick i { animation: none; } #confetti { display: none; } #banner { transition: opacity 200ms ease; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="main"><div id="brand">Night<b>life</b></div><div id="content"></div></div>
+  <div id="side"></div>
+</div>
+<div id="confetti"></div>
+<div id="bottomBand"></div>
+<div id="banner"><div class="stairs"></div><div class="band"></div><div id="bannerIn"><span class="k">Next</span><span class="t" id="bannerT"></span></div></div>
+<div id="wait">Looking for the bar's console…<br><span style="font-size:1.4vw">Same Wi-Fi as the MC's phone</span></div>
+<script src="pixel.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let last = null, lastKey = "", lastAt = 0, bannerId = 0, bannerTimer = 0;
+
+window.tv = { state(s) { lastAt = Date.now(); show(s); } };
+setInterval(() => { $("wait").style.display = Date.now() - lastAt > 6000 ? "grid" : "none"; }, 1000);
+
+function show(s) {
+  last = s;
+  const key = s.phase + "|" + (s.now ? s.now.game + s.now.label : "") + "|" + (s.next ? s.next.name + s.next.label : "") + "|" + JSON.stringify(s.winners || []);
+  if (key !== lastKey) {
+    const changedPhase = !lastKey || lastKey.split("|")[0] !== s.phase;
+    lastKey = key; drawMain(s);
+    if (changedPhase) Pixel.reveal($("main"), { size: 40, ms: 280, color: "#14110F" });
+    if (s.phase === "winners" && changedPhase) confetti();
+  }
+  drawSide(s);
+  if (s.banner && s.banner.id !== bannerId) {
+    bannerId = s.banner.id;
+    const nx = /^Next · /.test(s.banner.text);
+    $("bannerIn").querySelector(".k").textContent = nx ? "Next" : "Tonight";
+    $("bannerT").textContent = nx ? s.banner.text.slice(7) : s.banner.text;
+    $("banner").classList.add("show");
+    clearTimeout(bannerTimer); bannerTimer = setTimeout(() => $("banner").classList.remove("show"), s.banner.secs * 1000);
+  }
+  if (!s.banner) $("banner").classList.remove("show");
+}
+
+function drawMain(s) {
+  const c = $("content");
+  if (s.phase === "live" && s.now) {
+    c.innerHTML = `<div class="kick"><i></i>Now playing</div><div class="name">${esc(s.now.name)}</div><div class="label stepped">${esc(s.now.label)}</div>`;
+  } else if (s.phase === "winners" && s.winners && s.winners.length) {
+    const p = s.winners;
+    const step = (w, k) => w ? `<div class="step p${k}"><div class="who">${esc(w.name)}</div><div class="blk stepped">${k}</div></div>` : "";
+    c.innerHTML = `<div class="kick">${esc(s.title || "Winners")}</div><div id="podium">${step(p[1], 2)}${step(p[0], 1)}${step(p[2], 3)}</div>`;
+  } else if (s.phase === "winners") {
+    c.innerHTML = `<div class="kick">Match over</div><div class="name">Well played</div>`;
+  } else if (s.next) {
+    c.innerHTML = `<div class="kick">Next competition coming up</div><div class="name">${esc(s.next.name)}</div>
+      <div class="label stepped ${s.next.finale ? "finale" : ""}">${esc(s.next.label)}</div><div class="sub">Pick your game: ask the MC for tonight's code.</div>`;
+  } else {
+    c.innerHTML = `<div class="kick">Tonight</div><div class="name">Pick your game</div><div class="sub">The most wanted game is the big finale. Ask the MC for tonight's code.</div>`;
+  }
+}
+function drawSide(s) {
+  const l = (s.lineup || []).slice().reverse();   // finale on top
+  const n = l.length, col = i => ["var(--p1)", "var(--p2)", "var(--p3)", "var(--p4)", "var(--p5)"][n <= 1 ? 4 : Math.round((n - 1 - i) / (n - 1) * 4)];
+  const now = s.now && s.now.name;
+  $("side").innerHTML = n ? `<h4>Tonight's lineup</h4>` + l.map((g, i) =>
+    `<div class="rung stepped ${g.done ? "done" : ""} ${g.name === now ? "now" : ""}"><span class="sw" style="background:${col(i)}"></span><span class="n">${esc(g.name)}</span><span class="c">${i === 0 ? "finale" : g.players}</span></div>`).join("") : "";
+}
+function confetti() {
+  const box = $("confetti"); box.innerHTML = "";
+  const cols = ["var(--p1)", "var(--p2)", "var(--p3)", "var(--p4)", "var(--p5)"];
+  for (let i = 0; i < 70; i++) {
+    const e = document.createElement("i");
+    e.style.left = Math.random() * 100 + "vw"; e.style.background = cols[i % 5];
+    e.style.animationDuration = 2.4 + Math.random() * 2.2 + "s"; e.style.animationDelay = Math.random() * 1.2 + "s";
+    box.appendChild(e);
+  }
+  setTimeout(() => (box.innerHTML = ""), 6000);
+}
+
+/* computer stand-in (?sim=between|live|winners) */
+if (/sim/.test(location.search)) {
+  const ph = new URLSearchParams(location.search).get("sim");
+  const lineup = [{ name: "Classic Casino", players: 2, done: true }, { name: "Beerfly", players: 3 }, { name: "Rivets & Ropes", players: 5 }, { name: "Marblation", players: 9 }];
+  const st = { phase: ph, now: { game: "rumble", name: "Rivets & Ropes", label: "Match 2 of 3" }, next: { name: "Marblation", label: "Match 2 of 4" },
+    winners: [{ name: "Ana", place: 1 }, { name: "Leo", place: 2 }, { name: "Mia", place: 3 }], lineup, banner: ph !== "between" ? { id: 1, text: "Next · Marblation · Match 2 of 4", secs: 600 } : null };
+  if (ph === "between") st.next = { name: "Marblation", label: "THE BIG FINALE", finale: true };
+  tv.state(st);
+}
+</script>
+</body>
+</html>

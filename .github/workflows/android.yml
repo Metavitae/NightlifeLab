@@ -1,0 +1,47 @@
+name: Android build
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+
+      - name: Fonts (Silkscreen, Space Grotesk; SIL Open Font License)
+        run: |
+          mkdir -p app/src/main/assets/web/fonts
+          get() { for u in "https://github.com/google/fonts/raw/main/ofl/$1" "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/$1"; do
+                    curl -fsSL --retry 4 --retry-all-errors --retry-delay 3 -o "$2" "$u" && return 0; done; return 1; }
+          get silkscreen/Silkscreen-Regular.ttf app/src/main/assets/web/fonts/silkscreen.ttf || echo "font missing: pixel labels fall back"
+          get silkscreen/Silkscreen-Bold.ttf app/src/main/assets/web/fonts/silkscreen-bold.ttf || echo "font missing"
+          get spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf app/src/main/assets/web/fonts/spacegrotesk.ttf || echo "font missing"
+
+      - name: Lineup checks (computer only)
+        run: node app/src/main/assets/web/lineup.test.js
+
+      - name: Checks (Kithe Link message format; computer only)
+        run: gradle :kithe-link:testDebugUnitTest --no-daemon
+
+      - name: Build APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Publish release (keep the newest 3)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag="b${{ github.run_number }}"
+          cp app/build/outputs/apk/debug/app-debug.apk "NightlifeLab-${{ github.run_number }}.apk"
+          sha=$(sha256sum "NightlifeLab-${{ github.run_number }}.apk" | cut -c1-12)
+          gh release create "$tag" "NightlifeLab-${{ github.run_number }}.apk" --prerelease --title "Nightlife Lab build ${{ github.run_number }}" --notes "Commit ${GITHUB_SHA::7}. APK sha256 starts $sha."
+          gh release list --limit 100 --json tagName,createdAt -q 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+            while read -r old; do gh release delete "$old" --yes --cleanup-tag; done

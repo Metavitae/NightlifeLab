@@ -1,0 +1,45 @@
+/* Nightlife pixel look (founder Dec 2 2026: "Mistral AI's pixel look"): warm stepped gradients made of hard
+   colour bands and square pixels, cream panels with ink-black type, stepped (pixel) corners, pixel dissolves.
+   Our own palette and shapes; no one else's logo or name. */
+@font-face { font-family: "Silk"; src: url("fonts/silkscreen.ttf"); font-display: swap; }
+@font-face { font-family: "Silk"; font-weight: 700; src: url("fonts/silkscreen-bold.ttf"); font-display: swap; }
+@font-face { font-family: "Grot"; src: url("fonts/spacegrotesk.ttf"); font-weight: 300 700; font-display: swap; }
+:root {
+  --p1: #FFE16A; --p2: #FBBE36; --p3: #F7932F; --p4: #F2662A; --p5: #E8361B;   /* light to hot */
+  --ink: #14110F; --ink2: #3B332D; --cream: #FFF6E5; --cream2: #F6E7CB; --night: #14110F;
+  --ok: #3FA34D;
+  --px: 4px;                                   /* one pixel step */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --band: linear-gradient(90deg, var(--p1) 0 20%, var(--p2) 20% 40%, var(--p3) 40% 60%, var(--p4) 60% 80%, var(--p5) 80% 100%);
+  --band-v: linear-gradient(180deg, var(--p1) 0 20%, var(--p2) 20% 40%, var(--p3) 40% 60%, var(--p4) 60% 80%, var(--p5) 80% 100%);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; font-family: "Grot", system-ui, sans-serif; color: var(--ink); }
+.silk { font-family: "Silk", "Grot", monospace; letter-spacing: 0.04em; text-transform: uppercase; }
+
+/* stepped corners: two pixel steps cut off each corner */
+.stepped {
+  clip-path: polygon(0 calc(var(--px)*2), var(--px) calc(var(--px)*2), var(--px) var(--px), calc(var(--px)*2) var(--px), calc(var(--px)*2) 0,
+    calc(100% - var(--px)*2) 0, calc(100% - var(--px)*2) var(--px), calc(100% - var(--px)) var(--px), calc(100% - var(--px)) calc(var(--px)*2), 100% calc(var(--px)*2),
+    100% calc(100% - var(--px)*2), calc(100% - var(--px)) calc(100% - var(--px)*2), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px)*2) calc(100% - var(--px)), calc(100% - var(--px)*2) 100%,
+    calc(var(--px)*2) 100%, calc(var(--px)*2) calc(100% - var(--px)), var(--px) calc(100% - var(--px)), var(--px) calc(100% - var(--px)*2), 0 calc(100% - var(--px)*2));
+}
+.panel { background: var(--cream); color: var(--ink); }
+.band { background: var(--band); }
+/* a pixel staircase: the band's top edge broken into squares */
+.stairs { height: calc(var(--px)*3); background:
+  linear-gradient(90deg, transparent 0 10%, var(--p1) 10% 20%, transparent 20% 30%, var(--p2) 30% 40%, transparent 40% 50%, var(--p3) 50% 60%, transparent 60% 70%, var(--p4) 70% 80%, transparent 80% 90%, var(--p5) 90%); }
+
+.btn { appearance: none; border: 0; font: 700 15px/1 "Silk", "Grot", monospace; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 14px 18px; min-height: 48px; color: var(--ink); background: var(--cream2); cursor: pointer;
+  transition: transform 120ms var(--ease-out), filter 120ms ease; }
+.btn:active { transform: scale(0.97); }
+.btn.hot { background: var(--band); color: var(--ink); }
+.btn.dark { background: var(--ink); color: var(--cream); }
+.btn[disabled] { opacity: 0.45; }
+@media (hover: hover) and (pointer: fine) { .btn:hover { filter: brightness(1.05); } }
+
+/* pixel dissolve: a grid of squares that appear in a shuffled order (see pixel.js) */
+.dissolve { position: absolute; inset: 0; pointer-events: none; display: grid; }
+.dissolve i { background: var(--ink); opacity: 1; transition: opacity 90ms linear; }
+@media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
