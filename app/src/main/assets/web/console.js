@@ -274,9 +274,18 @@ function placeLabels() {
 /* ---------------------------------------------------------------- the TV screen on this phone (while it's cast to a TV) */
 function showFace(on) {
   face = on; $("face").style.display = on ? "block" : "none";
+  $("toast").style.display = "none";                       // MC messages never show on the TV screen
+  setTimeout(sendSafe, 400);
   android.cmd({ do: "face", on });
   if (on) { pushTv(); Pixel.reveal($("face"), { size: 28, ms: 260, color: "#14110F" }); }
 }
+/** tell the TV screen which edges the camera hole takes, so words stay clear of it while the colours reach the edge */
+function sendSafe() {
+  const pr = document.createElement("div"); pr.style.cssText = "position:fixed;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)";
+  document.body.appendChild(pr); const cs = getComputedStyle(pr); const safe = { l: parseFloat(cs.paddingLeft) || 0, r: parseFloat(cs.paddingRight) || 0 }; pr.remove();
+  const fr = $("faceFrame"); if (fr && fr.contentWindow) fr.contentWindow.postMessage({ safe }, "*");
+}
+addEventListener("resize", () => { if (face) setTimeout(sendSafe, 200); });
 function renderFaceBar(st) {
   const b = $("faceBar"); if (!b) return;
   const nx = Lineup.next(night), live = night.phase === "live";
@@ -364,6 +373,7 @@ function renderPane() {
 /* ---------------------------------------------------------------- announcements and pixel moments */
 let toastT = 0;
 function toast(k, t) {
+  if (face) return;                                          // the TV screen is showing: messages wait for the console
   $("toastK").textContent = k; $("toastT").textContent = t;
   const e = $("toast"); e.style.display = "block"; Pixel.reveal(e, { size: 12, ms: 220, color: "var(--p3)" });
   clearTimeout(toastT); toastT = setTimeout(() => (e.style.display = "none"), 4000);

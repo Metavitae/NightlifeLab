@@ -56,6 +56,8 @@ class ConsoleActivity : Activity() {
         super.onCreate(b)
         Diary.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // draw into the camera-hole edge too (sideways TV screen): the colours reach the edge, the words keep clear (page)
+        window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         val root = FrameLayout(this)
         web = WebView(this).apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
@@ -161,12 +163,18 @@ class ConsoleActivity : Activity() {
         val nx = text.startsWith("Next · ")
         row.addView(TextView(this).apply { this.text = if (nx) "NEXT" else "TONIGHT"; setTextColor(0xFFFFE16A.toInt()); setBackgroundColor(0xFF14110F.toInt())
             setPadding(dp(8f), dp(4f), dp(8f), dp(4f)); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); typeface = android.graphics.Typeface.MONOSPACE })
-        row.addView(TextView(this).apply { this.text = if (nx) text.removePrefix("Next · ") else text; setTextColor(0xFF14110F.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f); typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(dp(14f), 0, 0, 0) })
+        val words = if (nx) text.removePrefix("Next · ") else text
+        row.addView(TextView(this).apply {                           // sliding, like the TV page's banner
+            this.text = List(4) { words }.joinToString("      ◆      ", postfix = "      ◆      ")
+            setTextColor(0xFF14110F.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(dp(14f), 0, 0, 0); isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1; isHorizontalFadingEdgeEnabled = true; isSelected = true
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(row)
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM }
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM; layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         try { windowManager.addView(bar, lp); overlay = bar; bar.translationY = dp(90f).toFloat(); bar.animate().translationY(0f).setDuration(260).start() }
         catch (e: Exception) { Diary.note("banner over the game failed: ${e.javaClass.simpleName}") }
         val mine = bar

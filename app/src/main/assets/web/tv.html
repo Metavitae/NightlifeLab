@@ -44,17 +44,30 @@
   #banner.show { transform: translateY(0); }
   #banner .stairs { height: 1.2vh; }
   #banner .band { height: 0.9vh; }
-  #bannerIn { background: var(--cream); color: var(--ink); padding: 2.4vh 5vw; display: flex; align-items: center; gap: 2vw; }
-  #bannerIn .k { font: 700 1.6vw/1 "Silk", monospace; text-transform: uppercase; padding: 1vh 1vw; background: var(--ink); color: var(--p1); flex: none; }
-  #bannerIn .t { font: 700 3.2vw/1.1 "Grot", sans-serif; }
+  /* founder Dec 2 2026: "Make it a sliding one" - the words glide along like a ticker, edge to edge; the tag stays put */
+  #bannerIn { background: var(--cream); color: var(--ink); display: flex; align-items: center; overflow: hidden; position: relative; }
+  #bannerIn .k { position: relative; z-index: 1; flex: none; display: flex; align-items: center; align-self: stretch;
+                 padding-block: 2.4vh; padding-inline: calc(var(--safe-l, 0px) + 5vw) 2vw;
+                 background: linear-gradient(90deg, var(--cream) 80%, rgba(255, 246, 229, 0)); }
+  #bannerIn .k span { font: 700 1.6vw/1 "Silk", monospace; text-transform: uppercase; padding: 1vh 1vw; background: var(--ink); color: var(--p1); }
+  #ticker { flex: 1; min-width: 0; overflow: hidden; }
+  #track { display: flex; width: max-content; will-change: transform; animation: tick var(--tick, 20s) linear infinite; }
+  #track .t { font: 700 3.2vw/1.1 "Grot", sans-serif; white-space: nowrap; padding-inline-end: 4vw; display: flex; align-items: center; gap: 4vw; }
+  #track .t i { width: 1vw; height: 1vw; background: var(--p4); display: inline-block; flex: none; }
+  @keyframes tick { from { transform: translateX(0); } to { transform: translateX(-50%); } }
   #bottomBand { position: fixed; inset-inline: 0; bottom: 0; height: 1.2vh; background: var(--band); }
 
   /* the live picture of the match (TV browsers only; a cast TV already shows the game's own screen) */
   #feed { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
   body.live #feed { display: block; }
   body.live #stage, body.live #confetti { visibility: hidden; }
-  #wait { position: fixed; inset: 0; display: none; place-items: center; text-align: center; font: 700 2vw/1.4 "Silk", monospace; text-transform: uppercase; color: var(--cream2); }
-  @media (prefers-reduced-motion: reduce) { .kick i { animation: none; } #confetti { display: none; } #banner { transition: opacity 200ms ease; } }
+  #wait { position: fixed; inset: 0; z-index: 5; background: var(--night); display: none; place-items: center; text-align: center; font: 700 2vw/1.4 "Silk", monospace; text-transform: uppercase; color: var(--cream2); }
+  @media (prefers-reduced-motion: reduce) { .kick i { animation: none; } #confetti { display: none; } #banner { transition: opacity 200ms ease; } #track { animation: none; } }
+  /* the screen's edges the camera hole takes (sent by the MC's phone) */
+  #main { padding-inline-start: calc(var(--safe-l, 0px) + 5vw); }
+  #side { padding-inline-end: calc(var(--safe-r, 0px) + 2.2vw); }
+  .name { overflow-wrap: normal; }
+  @media (orientation: portrait) { #stage { grid-template-columns: 1fr; } #side { display: none; } .name { font-size: 13vw; } }
 </style>
 </head>
 <body>
@@ -65,7 +78,7 @@
 <img id="feed" alt="">
 <div id="confetti"></div>
 <div id="bottomBand"></div>
-<div id="banner"><div class="stairs"></div><div class="band"></div><div id="bannerIn"><span class="k">Next</span><span class="t" id="bannerT"></span></div></div>
+<div id="banner"><div class="stairs"></div><div class="band"></div><div id="bannerIn"><div class="k"><span>Next</span></div><div id="ticker"><div id="track"></div></div></div></div>
 <div id="wait">Looking for the MC's phone…<br><span style="font-size:1.4vw">Same Wi-Fi as the MC's phone</span></div>
 <script src="pixel.js"></script>
 <script>
@@ -77,7 +90,21 @@ let last = null, lastKey = "", lastAt = 0, bannerId = 0, bannerTimer = 0;
 window.tv = { state(s) { lastAt = Date.now(); show(s); } };
 const FACE = /face/.test(location.search);                 // on the MC's phone (cast): fed by the console
 const WEB = location.protocol.startsWith("http") && !/sim/.test(location.search) && !FACE;   // a TV's browser: asks the MC's phone
-window.addEventListener("message", e => { if (e.data && e.data.phase) tv.state(e.data); });
+window.addEventListener("message", e => {
+  if (e.data && e.data.safe) { const r = document.documentElement.style; r.setProperty("--safe-l", e.data.safe.l + "px"); r.setProperty("--safe-r", e.data.safe.r + "px"); }
+  else if (e.data && e.data.phase) tv.state(e.data);
+});
+/** the sliding banner: the words repeated enough to fill twice the width, slid by half, so it loops with no seam,
+ *  at one steady speed whatever the length */
+function ticker(text) {
+  const tr = $("track"); tr.innerHTML = "";
+  const one = () => { const e = document.createElement("span"); e.className = "t"; e.textContent = text; e.appendChild(document.createElement("i")); return e; };
+  const half = document.createElement("div"); half.style.display = "flex"; tr.appendChild(half);
+  do { half.appendChild(one()); } while (half.scrollWidth < innerWidth && half.children.length < 12);
+  tr.appendChild(half.cloneNode(true));
+  const pxPerSec = innerWidth * 0.12;
+  tr.style.setProperty("--tick", (half.scrollWidth / pxPerSec).toFixed(2) + "s");
+}
 if (WEB) {
   const poll = () => fetch("/state", { cache: "no-store" }).then(r => r.json()).then(s => { if (s && s.phase) tv.state(s); }).catch(() => {}).finally(() => setTimeout(poll, 1000));
   poll();
@@ -105,8 +132,8 @@ function show(s) {
   if (s.banner && s.banner.id !== bannerId) {
     bannerId = s.banner.id;
     const nx = /^Next · /.test(s.banner.text);
-    $("bannerIn").querySelector(".k").textContent = nx ? "Next" : "Tonight";
-    $("bannerT").textContent = nx ? s.banner.text.slice(7) : s.banner.text;
+    $("bannerIn").querySelector(".k span").textContent = nx ? "Next" : "Tonight";
+    ticker(nx ? s.banner.text.slice(7) : s.banner.text);
     $("banner").classList.add("show");
     clearTimeout(bannerTimer); bannerTimer = setTimeout(() => $("banner").classList.remove("show"), s.banner.secs * 1000);
   }

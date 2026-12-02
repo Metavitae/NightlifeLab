@@ -144,8 +144,38 @@ object LiveServer {
         }
     }
 
-    private fun post(q: Req, s: Socket, inp: InputStream, out: OutputStream) {
+    /** "chunked" uploads (how Android's OkHttp, Flutter and most phone tools send a stream): undone into plain bytes */
+    private class Chunked(private val src: InputStream) : InputStream() {
+        private var left = 0; private var done = false
+        private fun next(): Boolean {
+            if (done) return false
+            if (left == 0) {
+                var l = readLine(src) ?: run { done = true; return false }
+                if (l.isEmpty()) l = readLine(src) ?: run { done = true; return false }
+                left = l.substringBefore(';').trim().toIntOrNull(16) ?: run { done = true; return false }
+                if (left == 0) { done = true; return false }
+            }
+            return true
+        }
+        override fun read(): Int { if (!next()) return -1; val c = src.read(); if (c >= 0) left--; return c }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (!next()) return -1
+            val r = src.read(b, off, minOf(len, left)); if (r > 0) left -= r; return r
+        }
+    }
+    private fun readAll(i: InputStream, max: Int = 4_000_000): ByteArray? {
+        val o = ByteArrayOutputStream(); val b = ByteArray(16384)
+        while (true) { val r = i.read(b); if (r < 0) break; o.write(b, 0, r); if (o.size() > max) return null }
+        return o.toByteArray()
+    }
+
+    private fun post(q: Req, s: Socket, raw: InputStream, out: OutputStream) {
         val who = s.inetAddress.hostAddress ?: "?"
+        val chunked = q.headers["transfer-encoding"]?.lowercase()?.contains("chunked") == true
+        val inp: InputStream = if (chunked) Chunked(raw) else raw
+        /** the whole body: by Content-Length, or (chunked) to its end */
+        fun body(): ByteArray? = if (chunked) readAll(inp) else readN(inp, q.headers["content-length"]?.toIntOrNull() ?: -1)
         if (q.headers["expect"]?.lowercase() == "100-continue") { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
         when (q.path) {
             "/feed" -> {                                     // one long request: JPEG after JPEG
@@ -167,9 +197,9 @@ object LiveServer {
                 Diary.note("door: live picture from $who ended after $n pictures")
                 reply(out, 200, "text/plain", "ok".toByteArray())
             }
-            "/frame" -> { val b = readN(inp, q.headers["content-length"]?.toIntOrNull() ?: -1) ?: return reply(out, 411, "text/plain", "length".toByteArray()); gameFrame(b); reply(out, 200, "text/plain", "ok".toByteArray()) }
+            "/frame" -> { val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray()); gameFrame(b); reply(out, 200, "text/plain", "ok".toByteArray()) }
             "/result", "/free", "/join" -> {
-                val b = readN(inp, q.headers["content-length"]?.toIntOrNull() ?: -1) ?: return reply(out, 411, "text/plain", "length".toByteArray())
+                val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray())
                 val json = String(b, Charsets.UTF_8)
                 val ok = try { org.json.JSONObject(json); true } catch (_: Exception) { false }
                 if (!ok) return reply(out, 400, "text/plain", "not JSON".toByteArray())
