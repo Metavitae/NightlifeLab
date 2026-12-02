@@ -93,7 +93,7 @@ class ConsoleActivity : Activity() {
         }
         LiveServer.start(assets)
         h.post(object : Runnable { override fun run() {
-            page("server", JSONObject().put("url", LiveServer.url()).put("viewers", LiveServer.viewers()).put("live", LiveServer.live).put("feed", LiveServer.feed()).toString())
+            page("server", JSONObject().put("url", LiveServer.url()).put("viewers", LiveServer.viewers()).put("live", LiveServer.live).put("feed", LiveServer.feed()).put("onAir", LiveServer.onAir()).toString())
             h.postDelayed(this, 2000)
         } })
         Diary.note("console opened")

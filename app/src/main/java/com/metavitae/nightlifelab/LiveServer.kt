@@ -33,6 +33,10 @@ import java.util.concurrent.Executors
  *   POST /result      the end result JSON (same as Kithe Link 'X')
  *   POST /free        {"match":"m3","result":{...}} after the game's own celebration: free to go to the next match
  *   POST /join        {"game":"marblation","name":"Ana"} a player signed up
+ * Founder Dec 2 2026: "We don't need to draw. We either use the spectators views or the players views (alternating them
+ * to show different angles)." Each phone that can show the match says so (POST /cam every 3 s); Nightlife picks ONE phone on
+ * air and turns round them every 6 s ("onAir" in /match); only that phone's pictures (header X-Phone) are shown.
+ *   POST /cam         {"game":"marblation","phone":"Ana","match":"m3","moment":false}  ("moment":true = on air at once, 8 s)
  *   GET  /code?c=K7RM today's player code? {"ok":true,"until":"<next 06:00>"} or {"ok":false} (10 wrong tries a minute per phone)
  */
 object LiveServer {
@@ -47,6 +51,25 @@ object LiveServer {
     @Volatile var code = ""                         // today's player code and when it runs out (set by the console page)
     @Volatile var codeUntil = ""
     private val wrong = ConcurrentHashMap<String, MutableList<Long>>()
+    private class Cam(val game: String, val seen: Long)
+    private val cams = ConcurrentHashMap<String, Cam>()
+    private var onAirName = ""; private var onAirSince = 0L; private var holdUntil = 0L
+    private const val TURN = 6000L; private const val ALIVE = 7000L; private const val MOMENT = 8000L
+
+    /** the phone whose view is on the TVs now: one of the phones showing the live match, in turn every 6 s */
+    fun onAir(): String { synchronized(cams) {
+        val now = System.currentTimeMillis()
+        cams.entries.removeIf { now - it.value.seen > ALIVE }
+        val liveGame = try { org.json.JSONObject(match).optString("game") } catch (_: Exception) { "" }
+        val names = cams.filter { liveGame.isEmpty() || it.value.game.isEmpty() || it.value.game == liveGame }.keys.sorted()
+        if (names.isEmpty()) { onAirName = ""; return "" }
+        if (onAirName in names && (now < holdUntil || now - onAirSince < TURN)) return onAirName
+        onAirName = names[(names.indexOf(onAirName) + 1) % names.size]; onAirSince = now; holdUntil = 0L
+        return onAirName
+    } }
+    /** a picture from this phone goes to the TVs? (a phone that doesn't say its name: yes, the one-phone way) */
+    private fun allowed(phone: String?) = phone.isNullOrEmpty() || onAir().let { it.isEmpty() || it == phone }
+    private fun withOnAir(json: String): String = try { org.json.JSONObject(json).put("onAir", onAir()).toString() } catch (_: Exception) { json }
     @Volatile var live = false                       // this phone's screen is being captured (LiveService)
     private val pollers = ConcurrentHashMap<String, Long>()
     @Volatile var streams = 0; private set
@@ -134,8 +157,8 @@ object LiveServer {
         if (q.method == "POST") return post(q, s, inp, out)
         if (q.method != "GET") return reply(out, 405, "text/plain", "no".toByteArray())
         when (q.path) {
-            "/state" -> { pollers[s.inetAddress.hostAddress ?: "?"] = System.currentTimeMillis(); reply(out, 200, "application/json", state.toByteArray()) }
-            "/match" -> reply(out, 200, "application/json", match.toByteArray())
+            "/state" -> { pollers[s.inetAddress.hostAddress ?: "?"] = System.currentTimeMillis(); reply(out, 200, "application/json", withOnAir(state).toByteArray()) }
+            "/match" -> reply(out, 200, "application/json", withOnAir(match).toByteArray())
             "/code" -> {
                 val who = s.inetAddress.hostAddress ?: "?"; val now = System.currentTimeMillis()
                 val tries = wrong.getOrPut(who) { mutableListOf() }
@@ -193,10 +216,11 @@ object LiveServer {
         /** the whole body: by Content-Length, or (chunked) to its end */
         fun body(): ByteArray? = if (chunked) readAll(inp) else readN(inp, q.headers["content-length"]?.toIntOrNull() ?: -1)
         if (q.headers["expect"]?.lowercase() == "100-continue") { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
+        val phone = q.headers["x-phone"]?.trim()?.take(40)
         when (q.path) {
             "/feed" -> {                                     // one long request: JPEG after JPEG
                 s.soTimeout = 10000
-                Diary.note("door: live picture from $who")
+                Diary.note("door: live picture from $who${if (phone.isNullOrEmpty()) "" else " · $phone"}")
                 var n = 0
                 try {
                     pictures@ while (true) {
@@ -207,13 +231,23 @@ object LiveServer {
                             val k = l.indexOf(':'); if (k > 0) h[l.substring(0, k).trim().lowercase()] = l.substring(k + 1).trim()
                         }
                         val len = h["content-length"]?.toIntOrNull() ?: continue
-                        gameFrame(readN(inp, len) ?: break); n++
+                        val pic = readN(inp, len) ?: break
+                        if (allowed(h["x-phone"] ?: phone)) { gameFrame(pic); n++ }
                     }
                 } catch (_: Exception) {}
                 Diary.note("door: live picture from $who ended after $n pictures")
                 reply(out, 200, "text/plain", "ok".toByteArray())
             }
-            "/frame" -> { val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray()); gameFrame(b); reply(out, 200, "text/plain", "ok".toByteArray()) }
+            "/frame" -> { val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray()); if (allowed(phone)) gameFrame(b); reply(out, 200, "text/plain", "ok".toByteArray()) }
+            "/cam" -> {
+                val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray())
+                val o = try { org.json.JSONObject(String(b, Charsets.UTF_8)) } catch (_: Exception) { return reply(out, 400, "text/plain", "not JSON".toByteArray()) }
+                val name = o.optString("phone").trim().take(40); if (name.isEmpty()) return reply(out, 400, "text/plain", "phone?".toByteArray())
+                val now = System.currentTimeMillis()
+                if (cams.put(name, Cam(o.optString("game"), now)) == null) Diary.note("door: $name can show ${o.optString("game")}")
+                if (o.optBoolean("moment")) synchronized(cams) { onAirName = name; onAirSince = now; holdUntil = now + MOMENT }
+                reply(out, 200, "application/json", org.json.JSONObject().put("ok", true).put("onAir", onAir()).toString().toByteArray())
+            }
             "/result", "/free", "/join" -> {
                 val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray())
                 val json = String(b, Charsets.UTF_8)

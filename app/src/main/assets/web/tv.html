@@ -61,6 +61,10 @@
   #feed { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
   body.live #feed { display: block; }
   body.live #stage, body.live #confetti { visibility: hidden; }
+  /* whose phone the live picture comes from (founder: the players' or spectators' own views, in turn) */
+  #view { position: fixed; z-index: 2; top: 3vh; inset-inline-start: calc(var(--safe-l, 0px) + 3vw); display: none;
+          font: 700 1.4vw/1 "Silk", monospace; text-transform: uppercase; background: var(--ink); color: var(--p1); padding: 1vh 1vw; }
+  body.live #view.on { display: block; }
   #wait { position: fixed; inset: 0; z-index: 5; background: var(--night); display: none; place-items: center; text-align: center; font: 700 2vw/1.4 "Silk", monospace; text-transform: uppercase; color: var(--cream2); }
   @media (prefers-reduced-motion: reduce) { .kick i { animation: none; } #confetti { display: none; } #banner { transition: opacity 200ms ease; } #track { animation: none; } }
   /* the screen's edges the camera hole takes (sent by the MC's phone) */
@@ -76,6 +80,7 @@
   <div id="side"></div>
 </div>
 <img id="feed" alt="">
+<div id="view" class="stepped"></div>
 <div id="confetti"></div>
 <div id="bottomBand"></div>
 <div id="banner"><div class="stairs"></div><div class="band"></div><div id="bannerIn"><div class="k"><span>Next</span></div><div id="ticker"><div id="track"></div></div></div></div>
@@ -129,6 +134,8 @@ function show(s) {
   drawSide(s);
   // a TV browser: the live picture whenever there is one; the MC's phone (cast): only a game's own feed
   feed(s.phase === "live" && (WEB ? !!s.live : FACE && !!s.feed));
+  const v = $("view"), who = s.feed && s.onAir ? "View · " + s.onAir : "";
+  if (v.textContent !== who) { v.textContent = who; v.classList.toggle("on", !!who); if (who && feedOn) Pixel.reveal(v, { size: 8, ms: 160, color: "#14110F" }); }
   if (s.banner && s.banner.id !== bannerId) {
     bannerId = s.banner.id;
     const nx = /^Next · /.test(s.banner.text);

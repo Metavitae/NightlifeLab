@@ -110,6 +110,7 @@ function pushTv() {
     lineup: order().map(x => ({ name: x.name, players: x.players.length, done: x.finalPlayed })),
     live: !!(server.live || server.feed),   // a live picture exists (a game's feed, or this phone's screen)
     feed: !!server.feed,                     // a game is sending its own picture
+    onAir: server.onAir || "",               // whose view it is (a player's or a spectator's phone)
   };
   android.cmd({ do: "tv", state: st });
   const fr = $("faceFrame"); if (fr && fr.contentWindow) fr.contentWindow.postMessage(st, "*");
