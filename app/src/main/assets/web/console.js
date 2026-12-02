@@ -62,13 +62,14 @@ window.nl = {
   join(j) { onJoin(j.game, j.name); },
   /** the game's WATCH screen finished its celebration: "free to go to the next match" */
   free(f) {
+    if (typeof f === "string") try { f = JSON.parse(f); } catch (e) { f = {}; }
     const live = night.phase === "live" && night.cur;
     if (live && (!f.match || f.match === night.cur.mid)) { const g = night.games.find(x => x.id === night.cur.game); endMatch(g, f.result || null, true); toast("Free", `${g.name} is done. Next: ${slotText(Lineup.next(night))}`); }
     else { say("free notice for a match that already ended"); save(); }
     if (face) showFace(true);
   },
   watch(w) { if (!w.opened) say(`${w.name || "the game"} has no watch screen on this phone: the TV shows Nightlife's Now playing`); else say(`watch screen opened: ${w.name}`); save(); renderPane(); },
-  server(sv) { server = sv; renderChips(); if (sheetTab === "tvs") renderPane(); },
+  server(sv) { const was = server.feed; server = sv; if (sv.feed && !was) say("live picture arriving from the game"); renderChips(); if (sheetTab === "tvs") renderPane(); },
   miss(what) { toast("Try again", { tower: "No floor or counter found there yet. Walk a little and aim at it again.", tv: "Nothing found there. Aim at the TV screen again.",
     detail: "That picture has too little detail. Pick a busier poster or painting.", picture: "The camera didn't catch it. Hold still and try again." }[what] || "Try again."); },
 };
@@ -95,12 +96,13 @@ function pushTv() {
   if (night.banner && night.banner.until < now) night.banner = null;
   const st = {
     v: 1, phase: night.phase === "live" ? "live" : (night.winnersUntil > now ? "winners" : "between"),
-    now: cur ? { game: cur.game, name: cur.name, label: cur.label, pkg: g ? g.pkg : "" } : null,
+    now: cur ? { game: cur.game, match: cur.mid || "", name: cur.name, label: cur.label, pkg: g ? g.pkg : "" } : null,
     next: nx ? { name: nx.name, label: nx.label, finale: nx.finale } : null,
     winners: night.winnersUntil > now ? night.winners : [], title: night.winnersUntil > now ? night.winnersTitle : "",
     banner: night.banner ? { id: night.banner.id, text: night.banner.text, secs: Math.max(1, Math.round((night.banner.until - now) / 1000)) } : null,
     lineup: order().map(x => ({ name: x.name, players: x.players.length, done: x.finalPlayed })),
-    live: !!server.live,
+    live: !!(server.live || server.feed),   // a live picture exists (a game's feed, or this phone's screen)
+    feed: !!server.feed,                     // a game is sending its own picture
   };
   android.cmd({ do: "tv", state: st });
   const fr = $("faceFrame"); if (fr && fr.contentWindow) fr.contentWindow.postMessage(st, "*");

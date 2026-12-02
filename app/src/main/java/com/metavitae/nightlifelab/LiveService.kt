@@ -75,7 +75,7 @@ class LiveService : Service() {
             val crop = if (bmp.width != img.width) Bitmap.createBitmap(bmp, 0, 0, img.width, img.height) else bmp
             val out = ByteArrayOutputStream(120_000)
             crop.compress(Bitmap.CompressFormat.JPEG, 62, out)
-            LiveServer.frame(out.toByteArray())
+            LiveServer.screenFrame(out.toByteArray())
             if (crop !== bmp) crop.recycle(); bmp.recycle()
         } catch (e: Exception) { Diary.note("live picture frame error: ${e.javaClass.simpleName}") } finally { img.close() }
     }

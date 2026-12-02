@@ -86,7 +86,7 @@ let feedOn = false;
 function feed(on) {                                         // the live picture, only while a match is live and the phone sends it
   if (on === feedOn) return; feedOn = on;
   const f = $("feed"); document.body.classList.toggle("live", on);
-  if (on) f.src = "/live.mjpg?" + Date.now(); else f.removeAttribute("src");
+  if (on) f.src = (FACE ? "http://127.0.0.1:8088" : "") + "/live.mjpg?" + Date.now(); else f.removeAttribute("src");
 }
 setInterval(() => { $("wait").style.display = Date.now() - lastAt > 6000 ? "grid" : "none"; }, 1000);
 
@@ -100,7 +100,8 @@ function show(s) {
     if (s.phase === "winners" && changedPhase) confetti();
   }
   drawSide(s);
-  feed(WEB && !FACE && s.phase === "live" && !!s.live);
+  // a TV browser: the live picture whenever there is one; the MC's phone (cast): only a game's own feed
+  feed(s.phase === "live" && (WEB ? !!s.live : FACE && !!s.feed));
   if (s.banner && s.banner.id !== bannerId) {
     bannerId = s.banner.id;
     const nx = /^Next · /.test(s.banner.text);

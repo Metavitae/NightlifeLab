@@ -35,8 +35,10 @@ import javax.crypto.spec.SecretKeySpec
  * - This phone is cast to the TV (Android's Cast). Between matches it shows the TV screen (landscape); during a match the
  *   game's own WATCH screen opens on this phone, with the NEXT banner drawn over it now and then.
  * - Any TV's browser can open LiveServer's page instead, with the live picture of the match.
- * - The game's WATCH screen, after its own celebration, opens Nightlife again with action com.kithe.nightlife.FREE
- *   (extras: match, result = the end-result JSON): "free to go to the next match".
+ * - A game does NOT have to be installed on this phone (founder Dec 2 2026: "Just the way for it to get what it needs").
+ *   Any game, on any phone, hands Nightlife what it needs through LiveServer's door: its live picture, result, "free", sign-ups.
+ * - If a game IS installed here with a WATCH screen, Start opens it; after its own celebration it opens Nightlife again
+ *   with action com.kithe.nightlife.FREE (extras: match, result = the end-result JSON): "free to go to the next match".
  */
 class ConsoleActivity : Activity() {
     private lateinit var web: WebView
@@ -72,9 +74,14 @@ class ConsoleActivity : Activity() {
             override fun peersChanged() = pushPeers()
         }
         Net.startHost(this)
+        LiveServer.listener = object : LiveServer.Listener {          // games talking through Nightlife's door (HTTP)
+            override fun result(json: String) = page("result", json)
+            override fun free(json: String) = runOnUiThread { watching = false; hideOverlay(); page("free", json) }
+            override fun join(json: String) = page("join", json)
+        }
         LiveServer.start(assets)
         h.post(object : Runnable { override fun run() {
-            page("server", JSONObject().put("url", LiveServer.url()).put("viewers", LiveServer.viewers()).put("live", LiveServer.live).toString())
+            page("server", JSONObject().put("url", LiveServer.url()).put("viewers", LiveServer.viewers()).put("live", LiveServer.live).put("feed", LiveServer.feed()).toString())
             h.postDelayed(this, 2000)
         } })
         Diary.note("console opened")
@@ -190,7 +197,14 @@ class ConsoleActivity : Activity() {
             val v = venue
             when (o.optString("do")) {
                 "tower" -> v?.setTower(o.optJSONArray("blocks") ?: JSONArray())
-                "tv" -> { val st = o.optJSONObject("state") ?: return; LiveServer.state = st.toString(); runOnUiThread { tvState(st) } }
+                "tv" -> {
+                    val st = o.optJSONObject("state") ?: return
+                    LiveServer.state = st.toString()
+                    val now = st.optJSONObject("now")
+                    LiveServer.match = if (st.optString("phase") == "live" && now != null)
+                        JSONObject().put("match", now.optString("match")).put("game", now.optString("game")).put("label", now.optString("label")).toString() else "{}"
+                    runOnUiThread { tvState(st) }
+                }
                 "watch" -> runOnUiThread { watch(o) }
                 "face" -> runOnUiThread { requestedOrientation = if (o.optBoolean("on")) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
                 "capture" -> runOnUiThread {
