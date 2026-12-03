@@ -31,7 +31,7 @@ const KEY = "nl.night.v1";
 function today() { const d = new Date(Date.now() - 6 * 3600e3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }   // the phone's own clock   // Lab: a bar day starts at 06:00
 /** the bar week a bar day is in: the date of its Monday (a week starts Monday 06:00) */
 /** Kithe's venue-code server (founder Dec 2 2026: "Small Kithe server"). Empty = Lab: any 8 characters are taken. */
-const KITHE = "";
+const KITHE = "https://kithe-venues.metavitae.workers.dev";
 /** ask Kithe whether this week code is a real bar's code: true / false / null (no answer: offline) */
 function kitheCheck(code) {
   const c = new AbortController(); const tm = setTimeout(() => c.abort(), 8000);

@@ -4,5 +4,5 @@ compatibility_date = "2026-11-01"
 # KV for the bars' list; its id is filled in when the namespace is made (wrangler kv namespace create VENUES)
 [[kv_namespaces]]
 binding = "VENUES"
-id = "TO_BE_CREATED"
+id = "fc9b7b6e51064a23be12d633fbce0493"
 # Secrets (never in this file): KITHE_KEY (made by the setup script, nobody types it) and ADMIN_PASS (the founder types it)

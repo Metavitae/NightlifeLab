@@ -3,9 +3,9 @@
 # Before: `npx wrangler login` (opens the browser; the founder signs in). No key is ever shown on screen.
 set -euo pipefail
 cd "$(dirname "$0")"
-W="npx --yes wrangler@3"
+W="npx --yes wrangler@4"
 if grep -q 'TO_BE_CREATED' wrangler.toml; then
-  id=$($W kv namespace create VENUES 2>&1 | grep -o 'id = "[0-9a-f]*"' | head -1 | cut -d'"' -f2)
+  id=$($W kv namespace create VENUES 2>&1 | grep -oE '[0-9a-f]{32}' | head -1)
   [ -n "$id" ] || { echo "Could not make the bars' list (KV)."; exit 1; }
   sed -i "s/TO_BE_CREATED/$id/" wrangler.toml; echo "Bars' list made."
 fi
