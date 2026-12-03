@@ -54,7 +54,6 @@
   .nn .v { font: 700 18px/1.2 "Grot", sans-serif; }
   .nn .v small { font: 500 13px/1.2 "Grot", sans-serif; color: var(--ink2); margin-inline-start: 6px; }
   #nextLine .v { font-size: 15px; }
-  #nightBtns { display: flex; gap: 12px; }
   /* a game waiting for the MC: plain to see, one tap starts it */
   #playing { display: grid; gap: 8px; }
   #playing[hidden] { display: none; }
@@ -64,7 +63,15 @@
   #playing .btn { flex: none; padding: 10px 12px; font-size: 12px; }
   @keyframes plDot { 50% { opacity: 0.25; } }
   @media (prefers-reduced-motion: reduce) { #playing .dot { animation: none; } }
-  #nightBtns .btn { flex: 1; }
+  /* simple mode: one big button per game, two to a row */
+  #nightBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #nightBtns .btn { min-height: 64px; font-size: 14px; line-height: 1.15; padding: 10px 8px; }
+  #nightBtns .btn.wide { grid-column: 1 / -1; }
+  #nightBtns .btn.small { min-height: 44px; font-size: 11px; }
+  .tc { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 2px dotted var(--cream2); }
+  .tc .k { font: 11px/1 "Silk", monospace; text-transform: uppercase; color: var(--ink2); }
+  .tc b { font: 700 34px/1 "Silk", monospace; letter-spacing: 0.12em; color: var(--ink); }
+  .tc b.none { font: 600 14px/1.2 "Grot", sans-serif; letter-spacing: 0; color: var(--ink2); }
   #handle { display: block; margin: 0 auto; width: 100%; padding: 10px 0 2px; background: none; border: 0; font: 11px/1 "Silk", monospace; text-transform: uppercase; color: var(--ink2); }
   #handle span { display: block; width: 40px; height: 4px; margin: 0 auto 6px; background: var(--ink2); }
 
@@ -133,12 +140,13 @@
     <div class="panel stepped">
       <div class="band"></div>
       <div id="nightIn">
+        <div class="tc"><span class="k">Today's code</span><b id="tcV">----</b></div>
         <div class="nn" id="nowLine"><span class="k">Now</span><span class="v" id="nowV">-</span></div>
         <div class="nn" id="nextLine"><span class="k">Next</span><span class="v" id="nextV">-</span></div>
         <div id="playing" hidden aria-live="polite"></div>
         <div id="nightBtns"></div>
       </div>
-      <button id="handle" aria-label="Open codes, lineup, TVs"><span></span>Codes · Lineup · TVs</button>
+      <button id="handle" aria-label="More: codes, lineup, TVs, test"><span></span>More · codes, lineup, TVs</button>
     </div>
   </div>
 

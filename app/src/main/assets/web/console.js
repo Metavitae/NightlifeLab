@@ -154,7 +154,7 @@ function onReady(list) {
   const now = list.map(r => ({ g: gameFor(r.game), phone: r.phone || "", players: r.players || [] })).filter(r => r.g)
     .map(r => ({ id: r.g.id, phone: r.phone, players: r.players }));
   const was = ready.map(r => r.id).join();
-  ready = now;
+  ready = now; now.forEach(r => markSeen(r.id));
   for (const r of now) if (!was.split(",").includes(r.id)) { say(`${r.id} is ready`); toast("Ready", `${night.games.find(g => g.id === r.id).name} is ready · tap Start`); }
   if (ready.map(r => r.id).join() !== was) renderReady();
 }
@@ -209,6 +209,7 @@ function endMatch(game, result, celebrated) {
 }
 function onResult(r) {
   const g = gameFor(r.game) || (night.phase === "live" && night.cur ? night.games.find(x => x.id === night.cur.game) : null);
+  if (g) markSeen(g.id);
   if (!g) { say("a result for an unknown game: " + String(r.game || "?").slice(0, 30)); save(); renderPane(); return; }
   const live = night.phase === "live" && night.cur && night.cur.game === g.id;
   const le = night.lastEnd;
@@ -222,7 +223,7 @@ function onResult(r) {
 }
 function onJoin(gameName, player) {
   const g = gameFor(gameName); if (!g) return;
-  if (g.finalPlayed) { say(`JOIN ${g.name}: ${player}, but it was already played tonight`); save(); toast("Sign-up", `${g.name} was already played tonight`); renderPane(); return; }
+  markSeen(g.id);
   const ch = Lineup.join(night, g.id, player || "Player", Date.now()); if (!ch) return;
   say(`JOIN ${g.name}: ${player} (${ch.players})`);
   let msg = null;
@@ -313,16 +314,34 @@ function render() {
   if (sheetOpen) renderPane();
 }
 
+/* ---------------------------------------------------------------- simple mode (founder 12-03: "a very clear and SIMPLE way")
+ * The MC's whole night on one screen: today's code, one big button per game, Stop, TV. Everything else is under More.
+ * A game shows here once it has talked to Nightlife (sign-up, ready, result, picture); "All games" shows the rest. */
+const SEEN = "nl.seen";
+function seenIds() { try { return JSON.parse(localStorage.getItem(SEEN)) || ["marblation", "beerfly", "sixsuns"]; } catch (e) { return ["marblation", "beerfly", "sixsuns"]; } }
+function markSeen(id) { const s = seenIds(); if (id && !s.includes(id)) { s.push(id); localStorage.setItem(SEEN, JSON.stringify(s)); render(); } }
+let allGames = false;
+function playNow(g) { startGame(g); showFace(true); }   // the race goes straight to the TV (the Roku shows this phone)
 function renderNight() {
   const live = night.phase === "live" ? night.cur : null;
   const nx = live ? Lineup.after(night, live) : Lineup.next(night);
-  $("nowV").innerHTML = live ? `${esc(live.name)}<small>${esc(live.label)} · live</small>` : (night.winnersUntil > Date.now() ? `${esc(night.winnersTitle || "Winners")}<small>on the TVs</small>` : "Between matches");
+  $("nowV").innerHTML = live ? `${esc(live.name)}<small>on the TV now</small>` : (night.winnersUntil > Date.now() ? `${esc(night.winnersTitle || "Winners")}<small>on the TV</small>` : "Pick a game");
+  $("nextLine").style.display = !nx || live ? "none" : "";
   $("nextV").textContent = slotText(nx);
+  const w = weeklyCode(); $("tcV").textContent = w ? android.dayCode(w) : "Set it in More";
+  $("tcV").classList.toggle("none", !w);
   const b = $("nightBtns"); b.innerHTML = "";
-  const add = (label, cls, fn, dis) => { const e = document.createElement("button"); e.className = "btn stepped " + cls; e.textContent = label; e.onclick = fn; e.disabled = !!dis; b.appendChild(e); };
-  if (live) add("Match over", "dark", () => endMatch(null, null));
-  else add(nx ? `Start · ${nx.name}` : "No match ready", "hot", startMatch, !nx);
-  add("TV screen", "", () => showFace(true));
+  const add = (label, cls, fn) => { const e = document.createElement("button"); e.className = "btn stepped " + cls; e.textContent = label; e.onclick = fn; b.appendChild(e); return e; };
+  if (live) {
+    add(`■ Stop ${live.name}`, "dark wide", () => endMatch(null, null));
+    add("Show the TV", "wide", () => showFace(true));
+  } else {
+    const seen = seenIds();
+    const list = night.games.filter(g => allGames || seen.includes(g.id));
+    for (const g of list) add(`▶ ${g.name}`, "hot", () => playNow(g));
+    add(allGames ? "Fewer games" : "All games", "small", () => { allGames = !allGames; renderNight(); });
+    add("Show the TV", "small", () => showFace(true));
+  }
   renderReady();
 }
 
