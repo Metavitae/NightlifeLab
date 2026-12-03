@@ -79,11 +79,12 @@ window.nl = {
   free(f) {
     if (typeof f === "string") try { f = JSON.parse(f); } catch (e) { f = {}; }
     const live = night.phase === "live" && night.cur;
-    if (live && (!f.match || f.match === night.cur.mid)) { const g = night.games.find(x => x.id === night.cur.game); endMatch(g, f.result || null, true); toast("Free", `${g.name} is done. Next: ${slotText(Lineup.next(night))}`); }
+    const fg = f.result && gameFor(f.result.game);
+    if (live && (!f.match || f.match === night.cur.mid || (fg && fg.id === night.cur.game))) { const g = night.games.find(x => x.id === night.cur.game); endMatch(g, f.result || null, true); toast("Free", `${g.name} is done. Next: ${slotText(Lineup.next(night))}`); }
     else { say("free notice for a match that already ended"); save(); }
     if (face) showFace(true);
   },
-  server(sv) { const was = server.feed; server = sv; if (sv.feed && !was) say("live picture arriving from the game"); renderChips(); if (sheetTab === "tvs") renderPane(); },
+  server(sv) { const was = server.feed; server = sv; if (sv.feed && !was) say("live picture arriving from the game"); renderChips(); if (sheetTab === "tvs") renderPane(); onReady(sv.ready || []); },
   miss(what) { toast("Try again", { tower: "No floor or counter found there yet. Walk a little and aim at it again.", tv: "Nothing found there. Aim at the TV screen again.",
     detail: "That picture has too little detail. Pick a busier poster or painting.", picture: "The camera didn't catch it. Hold still and try again." }[what] || "Try again."); },
 };
@@ -132,6 +133,52 @@ function nextBannerText() {
   return nx ? `Next · ${nx.name} · ${nx.label}` : "That was the last competition tonight";
 }
 
+/* ---------------------------------------------------------------- games waiting for the MC (founder 12-03)
+ * "The games connected to NL should start when the MC says so." A game at the bar never starts by itself: it says
+ * POST /ready, the console shows "<game> is ready", the MC taps Start, /match names it and the game goes. */
+let ready = [];   // [{id, phone, players}]
+function playSlot(g) {
+  const s = Lineup.slotFor(night, g.id);
+  if (s) return s;
+  const n = (g.extra || 0) + 1;   // finished tonight, or too few sign-ups: an extra round, the lineup untouched
+  return { game: g.id, name: g.name, final: false, extra: true, n, of: 0, label: g.finalPlayed ? `Extra round ${n}` : "Free play" };
+}
+function startGame(g) {
+  if (night.phase === "live" && night.cur) endMatch(null, null);   // the MC moved on: the match on air ends here
+  const s = playSlot(g);
+  night.seq = (night.seq || 0) + 1; s.mid = "m" + night.seq;
+  night.phase = "live"; night.cur = s; night.liveSince = Date.now(); night.lastBanner = Date.now(); night.winnersUntil = 0;
+  say(`START ${s.name} · ${s.label}`); save(); pushTower(); pushTv(); render(); flash($("night"));
+}
+function onReady(list) {
+  const now = list.map(r => ({ g: gameFor(r.game), phone: r.phone || "", players: r.players || [] })).filter(r => r.g)
+    .map(r => ({ id: r.g.id, phone: r.phone, players: r.players }));
+  const was = ready.map(r => r.id).join();
+  ready = now;
+  for (const r of now) if (!was.split(",").includes(r.id)) { say(`${r.id} is ready`); toast("Ready", `${night.games.find(g => g.id === r.id).name} is ready · tap Start`); }
+  if (ready.map(r => r.id).join() !== was) renderReady();
+}
+function renderReady() {
+  const box = $("playing"); if (!box) return;
+  const cur = night.phase === "live" && night.cur ? night.cur.game : null;
+  const rs = ready.filter(r => r.id !== cur);
+  box.hidden = !rs.length; box.innerHTML = "";
+  for (const r of rs) {
+    const g = night.games.find(x => x.id === r.id);
+    const row = document.createElement("div"); row.className = "pl stepped";
+    const who = r.players.length ? ` · ${r.players.length} player${r.players.length > 1 ? "s" : ""}` : "";
+    row.innerHTML = `<span class="dot" aria-hidden="true"></span><span class="t"><b>${esc(g.name)}</b> is ready${esc(who)}</span>`;
+    const b = document.createElement("button"); b.className = "btn hot stepped"; b.textContent = cur ? "Start instead" : "Start";
+    b.onclick = () => cur ? twoTapStart(g) : startGame(g); row.appendChild(b); box.appendChild(row);
+  }
+}
+let armedStart = null;
+function twoTapStart(g) {   // something is on air: a second tap within 3 s, so a match is never ended by a slip
+  if (armedStart === g.id) { armedStart = null; startGame(g); return; }
+  armedStart = g.id; toast("Sure?", `Tap again to end ${night.cur.name} and start ${g.name}`);
+  setTimeout(() => { if (armedStart === g.id) armedStart = null; }, 3000);
+}
+
 function startMatch() {
   const s = Lineup.next(night); if (!s) return;
   night.seq = (night.seq || 0) + 1; s.mid = "m" + night.seq;
@@ -141,17 +188,23 @@ function startMatch() {
 /** a match ended: counted as it actually happened (a game's result, or the MC tapped "Match over") */
 function endMatch(game, result, celebrated) {
   const g = game || (night.cur && night.games.find(x => x.id === night.cur.game)); if (!g) return;
-  const label = night.cur && night.cur.game === g.id ? night.cur.label : null;
-  const r = Lineup.finish(night, g.id, result || null);
-  if (!r) { say(`result for ${g.name} ignored: already finished tonight`); save(); return; }
+  const isCur = night.cur && night.cur.game === g.id;
+  const label = isCur ? night.cur.label : null;
+  // only a match the MC started moves the lineup (founder 12-03); anything else is kept as an extra round
+  const extra = !isCur || night.cur.extra;
+  // a game played outside the plan (finished tonight, or too few sign-ups): kept as an extra round, the lineup untouched
+  const r = extra ? null : Lineup.finish(night, g.id, result || null) || (result || isCur ? null : false);
+  if (r === false) { say(`Match over for ${g.name}: it had already finished tonight`); save(); return; }
+  if (!r) { g.extra = (g.extra || 0) + 1; if (result) g.results.push(result); }
+  const fin = !!(r && r.final);
   const mid = night.cur && night.cur.game === g.id ? night.cur.mid : null;
   if (night.phase === "live" && night.cur && night.cur.game === g.id) { night.phase = "between"; night.cur = null; }
   night.winners = result && result.players ? result.players.filter(p => p.place && p.place <= 3).sort((a, b) => a.place - b.place).slice(0, 3) : [];
-  night.winnersTitle = `${g.name} · ${label || (r.final ? "Final" : "Match")} winners`;
+  night.winnersTitle = `${g.name} · ${label || (r ? (fin ? "Final" : "Match") : "Extra round")} winners`;
   // the game already celebrated on the TV (its WATCH screen): straight to what's next; otherwise Nightlife's podium for 25 s
   night.winnersUntil = celebrated ? 0 : Date.now() + 25000;
   night.lastEnd = { game: g.id, mid, at: Date.now() };
-  say(`END ${g.name}${r.final ? " (final)" : ""}${night.winners.length ? " · winner " + night.winners[0].name : ""}${celebrated ? " · game says free" : ""}`);
+  say(`END ${g.name}${fin ? " (final)" : r ? "" : " (extra round)"}${night.winners.length ? " · winner " + night.winners[0].name : ""}${celebrated ? " · game says free" : ""}`);
   save(); banner(nextBannerText(), 25); pushTower(); render(); flash($("night"));
 }
 function onResult(r) {
@@ -270,6 +323,7 @@ function renderNight() {
   if (live) add("Match over", "dark", () => endMatch(null, null));
   else add(nx ? `Start · ${nx.name}` : "No match ready", "hot", startMatch, !nx);
   add("TV screen", "", () => showFace(true));
+  renderReady();
 }
 
 /* labels next to the tower's blocks and the TVs, at the screen points Android projects for them */

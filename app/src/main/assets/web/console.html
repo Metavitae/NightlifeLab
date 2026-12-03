@@ -55,6 +55,15 @@
   .nn .v small { font: 500 13px/1.2 "Grot", sans-serif; color: var(--ink2); margin-inline-start: 6px; }
   #nextLine .v { font-size: 15px; }
   #nightBtns { display: flex; gap: 12px; }
+  /* a game waiting for the MC: plain to see, one tap starts it */
+  #playing { display: grid; gap: 8px; }
+  #playing[hidden] { display: none; }
+  #playing .pl { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; background: var(--ink); color: var(--cream); }
+  #playing .t { flex: 1; min-width: 0; font-size: 15px; line-height: 1.25; }
+  #playing .dot { width: 10px; height: 10px; flex: none; background: #E8361C; animation: plDot 1.2s steps(2, jump-none) infinite; }
+  #playing .btn { flex: none; padding: 10px 12px; font-size: 12px; }
+  @keyframes plDot { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { #playing .dot { animation: none; } }
   #nightBtns .btn { flex: 1; }
   #handle { display: block; margin: 0 auto; width: 100%; padding: 10px 0 2px; background: none; border: 0; font: 11px/1 "Silk", monospace; text-transform: uppercase; color: var(--ink2); }
   #handle span { display: block; width: 40px; height: 4px; margin: 0 auto 6px; background: var(--ink2); }
@@ -126,6 +135,7 @@
       <div id="nightIn">
         <div class="nn" id="nowLine"><span class="k">Now</span><span class="v" id="nowV">-</span></div>
         <div class="nn" id="nextLine"><span class="k">Next</span><span class="v" id="nextV">-</span></div>
+        <div id="playing" hidden aria-live="polite"></div>
         <div id="nightBtns"></div>
       </div>
       <button id="handle" aria-label="Open codes, lineup, TVs"><span></span>Codes · Lineup · TVs</button>

@@ -67,6 +67,16 @@ object LiveServer {
         onAirName = names[(names.indexOf(onAirName) + 1) % names.size]; onAirSince = now; holdUntil = 0L
         return onAirName
     } }
+    /** games waiting for the MC (founder 12-03: at the bar, games start when the MC says so). POST /ready every 3 s. */
+    private class Ready(val game: String, val phone: String, val players: String, val seen: Long)
+    private val readies = ConcurrentHashMap<String, Ready>()
+    fun ready(): org.json.JSONArray {
+        val now = System.currentTimeMillis()
+        readies.entries.removeIf { now - it.value.seen > ALIVE }
+        val a = org.json.JSONArray()
+        readies.values.sortedBy { it.game }.forEach { a.put(org.json.JSONObject().put("game", it.game).put("phone", it.phone).put("players", org.json.JSONArray(it.players))) }
+        return a
+    }
     /** a picture from this phone goes to the TVs? (a phone that doesn't say its name: yes, the one-phone way) */
     private fun allowed(phone: String?) = phone.isNullOrEmpty() || onAir().let { it.isEmpty() || it == phone }
     private fun withOnAir(json: String): String = try { org.json.JSONObject(json).put("onAir", onAir()).toString() } catch (_: Exception) { json }
@@ -247,6 +257,14 @@ object LiveServer {
                 if (cams.put(name, Cam(o.optString("game"), now)) == null) Diary.note("door: $name can show ${o.optString("game")}")
                 if (o.optBoolean("moment")) synchronized(cams) { onAirName = name; onAirSince = now; holdUntil = now + MOMENT }
                 reply(out, 200, "application/json", org.json.JSONObject().put("ok", true).put("onAir", onAir()).toString().toByteArray())
+            }
+            "/ready" -> {
+                val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray())
+                val o = try { org.json.JSONObject(String(b, Charsets.UTF_8)) } catch (_: Exception) { return reply(out, 400, "text/plain", "not JSON".toByteArray()) }
+                val game = o.optString("game").trim().take(40); if (game.isEmpty()) return reply(out, 400, "text/plain", "game?".toByteArray())
+                val players = (o.optJSONArray("players") ?: org.json.JSONArray()).toString().take(2000)
+                if (readies.put(game, Ready(game, o.optString("phone").take(40), players, System.currentTimeMillis())) == null) Diary.note("door: $game is ready (${o.optString("phone")})")
+                reply(out, 200, "application/json", org.json.JSONObject().put("ok", true).put("match", org.json.JSONObject(match)).toString().toByteArray())
             }
             "/result", "/free", "/join" -> {
                 val b = body() ?: return reply(out, 411, "text/plain", "length".toByteArray())

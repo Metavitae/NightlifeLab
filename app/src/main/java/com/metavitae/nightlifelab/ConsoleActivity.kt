@@ -86,7 +86,8 @@ class ConsoleActivity : Activity() {
         LiveServer.start(assets)
         startForegroundService(Intent(this, NightService::class.java))
         h.post(object : Runnable { override fun run() {
-            page("server", JSONObject().put("url", LiveServer.url()).put("viewers", LiveServer.viewers()).put("live", LiveServer.live).put("feed", LiveServer.feed()).put("onAir", LiveServer.onAir()).toString())
+            page("server", JSONObject().put("url", LiveServer.url()).put("viewers", LiveServer.viewers()).put("live", LiveServer.live).put("feed", LiveServer.feed()).put("onAir", LiveServer.onAir())
+                .put("ready", LiveServer.ready()).toString())
             h.postDelayed(this, 2000)
         } })
         Diary.note("console opened")

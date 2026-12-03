@@ -45,6 +45,13 @@
              n: isFinal ? quals(g) + 1 : g.qualsPlayed + 1, of: quals(g) + 1,
              label: isFinal ? (finale ? "THE BIG FINALE" : "Final") : `Match ${g.qualsPlayed + 1} of ${quals(g) + 1}` };
   }
+  /** the match [gameId] would play now if it started by itself, or null (finished tonight / under 2 players) */
+  function slotFor(night, gameId) {
+    const g = night.games.find(x => x.id === gameId);
+    if (!g || done(g) || g.players.length < MIN_PLAYERS) return null;
+    const order = ranked(night).filter(x => !done(x));
+    return slot(g, g.qualsPlayed >= quals(g), order.length === 1 && order[0] === g);
+  }
   /** the match after [cur] (for the TVs' "next" banner) */
   function after(night, cur) {
     if (!cur) return null;
@@ -75,6 +82,6 @@
     return { game: g.id, final: wasFinal };
   }
 
-  root.Lineup = { newGame, quals, matchesTotal, matchesLeft, ranked, next, after, join, finish, MIN_PLAYERS };
+  root.Lineup = { newGame, quals, matchesTotal, matchesLeft, ranked, next, slotFor, after, join, finish, MIN_PLAYERS };
   if (typeof module !== "undefined") module.exports = root.Lineup;
 })(typeof window !== "undefined" ? window : globalThis);
