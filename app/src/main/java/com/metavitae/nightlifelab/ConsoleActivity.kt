@@ -68,7 +68,7 @@ class ConsoleActivity : Activity() {
         setContentView(root)
         root.addView(web)
         web.webViewClient = object : android.webkit.WebViewClient() {
-            override fun onPageFinished(v: WebView?, url: String?) { pageReady = true; pushPeers() }
+            override fun onPageFinished(v: WebView?, url: String?) { pageReady = true; pushPeers(); if (noAr != null) sendNoAr() }
         }
         web.loadUrl("file:///android_asset/web/console.html")
         Net.listener = object : Net.Listener {
@@ -109,11 +109,20 @@ class ConsoleActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1); return
         }
+        if (noAr != null) return
+        val avail = try { ArCoreApk.getInstance().checkAvailability(this) } catch (_: Exception) { null }
+        if (avail != null && avail.isUnsupported) { noAr = avail.name; sendNoAr(); return }
         try {
             if (ArCoreApk.getInstance().requestInstall(this, !askedInstall) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) { askedInstall = true; return }
-        } catch (e: Exception) { Diary.note("Google AR not available: ${e.javaClass.simpleName}"); return }
+        } catch (e: Exception) { noAr = e.javaClass.simpleName; sendNoAr(); return }
         val v = venue ?: VenueGL(this) { name, json -> page(name, json) }.also { venue = it; (web.parent as FrameLayout).addView(it.view, 0) }
         if (!v.resume()) page("venue", JSONObject().put("tracking", false).put("planes", 0).put("picture", "none").put("failed", v.failed).toString())
+    }
+    /** a phone without Google AR (the POCO): no venue scan or room pins, straight to the night (lineup, codes, TVs) */
+    private var noAr: String? = null
+    private fun sendNoAr() {
+        Diary.note("no Google AR on this phone ($noAr): the night runs without the venue scan")
+        page("venue", JSONObject().put("noAr", true).put("tracking", false).put("planes", 0).put("picture", "none").toString())
     }
     override fun onStart() { super.onStart(); front = true }
     override fun onStop() { super.onStop(); front = false }

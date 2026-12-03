@@ -30,6 +30,14 @@ function gameFor(any) {
 const KEY = "nl.night.v1";
 function today() { const d = new Date(Date.now() - 6 * 3600e3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }   // the phone's own clock   // Lab: a bar day starts at 06:00
 /** the bar week a bar day is in: the date of its Monday (a week starts Monday 06:00) */
+/** Kithe's venue-code server (founder Dec 2 2026: "Small Kithe server"). Empty = Lab: any 8 characters are taken. */
+const KITHE = "";
+/** ask Kithe whether this week code is a real bar's code: true / false / null (no answer: offline) */
+function kitheCheck(code) {
+  const c = new AbortController(); const tm = setTimeout(() => c.abort(), 8000);
+  return fetch(`${KITHE}/check?code=${encodeURIComponent(code)}&week=${weekOf(today())}`, { signal: c.signal, cache: "no-store" })
+    .then(r => r.json()).then(o => o.wait ? null : o).catch(() => null).finally(() => clearTimeout(tm));
+}
 function weekOf(day) { const d = new Date(day + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().slice(0, 10); }
 /** Kithe's venue code lasts one week (to Monday 06:00); players' codes last one day (to 06:00) */
 function weeklyCode() { const c = localStorage.getItem("nl.weekly") || ""; return c && localStorage.getItem("nl.weekly.week") === weekOf(today()) ? c : ""; }
@@ -182,6 +190,14 @@ function pushCode() {
   const w = weeklyCode(), code = w ? android.dayCode(w) : "", until = code ? nextSix().toISOString() : "";
   if (code + until === codeSent) return; codeSent = code + until; android.cmd({ do: "code", code, until });
 }
+/** a week code typed while offline: checked with Kithe every 10 minutes until Kithe answers */
+setInterval(async () => {
+  if (!KITHE || !weeklyCode() || localStorage.getItem("nl.weekly.ok") !== "0") return;
+  const r = await kitheCheck(weeklyCode()); if (!r) return;
+  if (r.ok) { localStorage.setItem("nl.weekly.ok", "1"); localStorage.setItem("nl.weekly.venue", r.venue || ""); say("week code checked with Kithe"); }
+  else { ["nl.weekly", "nl.weekly.week", "nl.weekly.ok", "nl.weekly.venue"].forEach(k => localStorage.removeItem(k)); say("Kithe said the week code is not real: removed"); toast("Codes", "Kithe doesn't know this week's code. Enter the right one in Codes."); }
+  save(); if (sheetOpen) renderPane();
+}, 600000);
 setInterval(() => {
   const now = Date.now(); pushCode();
   if (night.day !== today() && night.phase !== "live") { night = freshNight(); save(); pushTower(); render(); if (sheetOpen) renderPane(); }
@@ -194,7 +210,7 @@ setInterval(() => {
 function renderChips() {
   const located = venue.seen;
   $("cVenue").classList.toggle("on", located);
-  $("cVenue").lastElementChild.textContent = located ? "Venue" : venue.picture === "saved" ? "Find venue" : "No venue";
+  $("cVenue").lastElementChild.textContent = venue.noAr ? "No AR · night only" : located ? "Venue" : venue.picture === "saved" ? "Find venue" : "No venue";
   const n = server.viewers || 0;
   $("cTv").classList.toggle("on", n > 0);
   $("cTv").lastElementChild.textContent = n ? `TV page · ${n}` : "TV page";
@@ -212,6 +228,10 @@ function guide(step, of, title, text, btns, opts) {
 
 function render() {
   renderChips();
+  if (venue.noAr) {                     // a phone without Google AR: no venue scan, the night works the same
+    $("guide").style.display = "none"; $("square").style.display = "none"; $("aim").style.display = "none";
+    $("night").style.display = "block"; renderNight(); if (sheetOpen) renderPane(); return;
+  }
   if (venue.failed) { guide("Can't start", 0, "Google AR didn't start", "This phone needs Google Play Services for AR. The diary has the reason: " + venue.failed + ".", []); return; }
   const newVenue = venue.picture === "none" || venue.picture === "learning" || (venue.picture === "learned" && !setupDone);
   if (venue.picture === "saved" && !venue.seen) {
@@ -335,10 +355,23 @@ function renderPane() {
                : `<p class="note">${old ? "Last week's code from Kithe has run out." : ""} Enter this week's code from Kithe first.</p>`}</div>
       <div class="sec"><h3>This week's code from Kithe</h3>
         <input class="f stepped" id="weekly" maxlength="12" placeholder="8 letters" value="${esc(weekly)}" autocomplete="off" autocapitalize="characters">
-        <p class="note">${weekly ? "Good until Monday 6:00, then Kithe sends the next one." : "Lasts one week, to Monday 6:00."} Lab: not checked with Kithe yet; any 8 letters or numbers work.</p>
+        <p class="note" id="weeklyNote">${weekly ? "Good until Monday 6:00, then Kithe sends the next one." : "Lasts one week, to Monday 6:00."}
+          ${!KITHE ? " Lab: not checked with Kithe yet; any 8 letters or numbers work."
+            : weekly && localStorage.getItem("nl.weekly.ok") === "1" ? ` Checked with Kithe: ${esc(localStorage.getItem("nl.weekly.venue") || "")}.`
+            : weekly ? " Not checked with Kithe yet (no internet): it works for now and is checked again when the phone is online." : ""}</p>
         <div style="margin-top:12px"><button class="btn hot stepped" id="saveWeekly">Save</button></div></div>
       <div class="sec"><h3>QR to the games</h3><p class="note">Comes when the games page exists.</p></div>`;
-    $("saveWeekly").onclick = () => { const v = $("weekly").value.trim().toUpperCase(); if (v.length < 8) { $("weekly").focus(); return; } localStorage.setItem("nl.weekly", v); localStorage.setItem("nl.weekly.week", weekOf(today())); renderPane(); };
+    $("saveWeekly").onclick = async () => {
+      const v = $("weekly").value.replace(/\s/g, "").toUpperCase(); if (v.length < 8) { $("weekly").focus(); return; }
+      const keep = (ok, venue) => { localStorage.setItem("nl.weekly", v); localStorage.setItem("nl.weekly.week", weekOf(today()));
+        localStorage.setItem("nl.weekly.ok", ok); localStorage.setItem("nl.weekly.venue", venue || ""); renderPane(); };
+      if (!KITHE) return keep("1", "");
+      $("saveWeekly").disabled = true; $("weeklyNote").textContent = "Checking with Kithe…";
+      const r = await kitheCheck(v);
+      if (r && r.ok) keep("1", r.venue);
+      else if (r) { $("saveWeekly").disabled = false; $("weeklyNote").textContent = "Kithe doesn't know this code for this week. Check the letters, or ask Kithe."; flash($("weeklyNote")); }
+      else keep("0", "");
+    };
   } else if (sheetTab === "lineup") {
     const o = order(), cur = current();
     const rows = o.map((g, i) => `<div class="item"><div class="sw stepped" style="background:${colourOf(i, o.length)}"></div>
@@ -361,13 +394,13 @@ function renderPane() {
           <p class="note">Type this in the TV's browser (same Wi-Fi). ${server.viewers ? server.viewers + " watching now." : "Nobody watching yet."}</p>`
           : `<p class="note">This phone isn't on a Wi-Fi network yet.</p>`}
         <p class="note">Live picture of the match: ${server.feed ? "arriving" + (server.onAir ? " · " + esc(server.onAir) + "'s view" : "") : "none yet"}. It comes from the players' and spectators' own phones.</p></div>
-      <div class="sec"><h3>TVs pinned in the room</h3>${pins || '<p class="note">None pinned.</p>'}
+      ${venue.noAr ? '<div class="sec"><h3>TVs pinned in the room</h3><p class="note">This phone has no Google AR, so TVs are not pinned in the room. Cast and the browser work the same.</p></div>' : `<div class="sec"><h3>TVs pinned in the room</h3>${pins || '<p class="note">None pinned.</p>'}
         <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap"><button class="btn stepped" id="addTv">Pin another TV</button>
-        <button class="btn stepped" id="forget">${armed === "forget" ? "Tap again: new scan" : "Scan the venue again"}</button></div></div>`;
+        <button class="btn stepped" id="forget">${armed === "forget" ? "Tap again: new scan" : "Scan the venue again"}</button></div></div>`}`;
     p.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => twoTap("rm" + b.dataset.rm, () => android.cmd({ do: "removeTv", id: +b.dataset.rm })));
     $("faceOn").onclick = () => { closeSheet(); showFace(true); };
-    $("addTv").onclick = () => { addingTv = true; closeSheet(); render(); };
-    $("forget").onclick = () => twoTap("forget", () => { android.cmd({ do: "forget" }); setupStep = 1; setupDone = false; closeSheet(); });
+    if ($("addTv")) $("addTv").onclick = () => { addingTv = true; closeSheet(); render(); };
+    if ($("forget")) $("forget").onclick = () => twoTap("forget", () => { android.cmd({ do: "forget" }); setupStep = 1; setupDone = false; closeSheet(); });
   } else {
     const names = ["Ana", "Leo", "Mia", "Sam", "Iris", "Teo", "Luz", "Max", "Eva", "Gus", "Noa", "Ray"];
     const rows = night.games.map(g => `<div class="item"><div class="sw stepped" style="background:var(--cream2)"></div><div><div class="t">${esc(g.name)}</div><div class="s">${g.players.length} players · ${g.perMatch} per match (guess)</div></div>
