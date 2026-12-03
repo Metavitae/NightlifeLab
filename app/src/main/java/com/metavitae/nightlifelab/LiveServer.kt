@@ -70,7 +70,7 @@ object LiveServer {
     /** a picture from this phone goes to the TVs? (a phone that doesn't say its name: yes, the one-phone way) */
     private fun allowed(phone: String?) = phone.isNullOrEmpty() || onAir().let { it.isEmpty() || it == phone }
     private fun withOnAir(json: String): String = try { org.json.JSONObject(json).put("onAir", onAir()).toString() } catch (_: Exception) { json }
-    @Volatile var live = false                       // this phone's screen is being captured (LiveService)
+    @Volatile var live = false                       // (no longer used: the live picture comes from the phones, Dec 2 2026)
     private val pollers = ConcurrentHashMap<String, Long>()
     @Volatile var streams = 0; private set
     @Volatile private var frame: ByteArray? = null

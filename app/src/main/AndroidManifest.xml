@@ -1,18 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- the NEXT banner drawn over a game's WATCH screen (this phone is cast to the TV) -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- the TV page for TV browsers, with the live picture of the match -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- NightService: the door and the link stay up with the screen off (a running notification, like a music player) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
 
-    <!-- which installed Kithe games have a WATCH screen (Nightlife's TV feed note, Dec 2 2026) -->
-    <queries>
-        <intent><action android:name="com.kithe.nightlife.WATCH" /></intent>
-    </queries>
 
     <application
         android:label="Nightlife Lab"
@@ -26,12 +24,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- a game's WATCH screen, after its celebration: "free to go to the next match" (extras: match, result) -->
+            <!-- a game on this phone, after its celebration: "free to go to the next match" (extras: match, result) -->
             <intent-filter>
                 <action android:name="com.kithe.nightlife.FREE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-        <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+        <service android:name=".NightService" android:exported="false" android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>

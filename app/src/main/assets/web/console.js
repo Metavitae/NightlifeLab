@@ -75,7 +75,6 @@ window.nl = {
     else { say("free notice for a match that already ended"); save(); }
     if (face) showFace(true);
   },
-  watch(w) { if (!w.opened) say(`${w.name || "the game"} has no watch screen on this phone: the TV shows Nightlife's Now playing`); else say(`watch screen opened: ${w.name}`); save(); renderPane(); },
   server(sv) { const was = server.feed; server = sv; if (sv.feed && !was) say("live picture arriving from the game"); renderChips(); if (sheetTab === "tvs") renderPane(); },
   miss(what) { toast("Try again", { tower: "No floor or counter found there yet. Walk a little and aim at it again.", tv: "Nothing found there. Aim at the TV screen again.",
     detail: "That picture has too little detail. Pick a busier poster or painting.", picture: "The camera didn't catch it. Hold still and try again." }[what] || "Try again."); },
@@ -108,7 +107,7 @@ function pushTv() {
     winners: night.winnersUntil > now ? night.winners : [], title: night.winnersUntil > now ? night.winnersTitle : "",
     banner: night.banner ? { id: night.banner.id, text: night.banner.text, secs: Math.max(1, Math.round((night.banner.until - now) / 1000)) } : null,
     lineup: order().map(x => ({ name: x.name, players: x.players.length, done: x.finalPlayed })),
-    live: !!(server.live || server.feed),   // a live picture exists (a game's feed, or this phone's screen)
+    live: !!server.feed,                     // a live picture exists (a phone's view of the match)
     feed: !!server.feed,                     // a game is sending its own picture
     onAir: server.onAir || "",               // whose view it is (a player's or a spectator's phone)
   };
@@ -130,10 +129,6 @@ function startMatch() {
   night.seq = (night.seq || 0) + 1; s.mid = "m" + night.seq;
   night.phase = "live"; night.cur = s; night.liveSince = Date.now(); night.lastBanner = Date.now(); night.winnersUntil = 0;
   say(`START ${s.name} · ${s.label}`); save(); pushTower(); pushTv(); render(); flash($("night"));
-  const g = night.games.find(x => x.id === s.game);
-  const weekly = weeklyCode();
-  // the game's own spectator screen opens on this phone (cast to the TV, and the picture the TV page streams)
-  android.cmd({ do: "watch", pkg: g ? g.pkg : "", match: s.mid, code: weekly ? android.dayCode(weekly) : "", name: s.name });
 }
 /** a match ended: counted as it actually happened (a game's result, or the MC tapped "Match over") */
 function endMatch(game, result, celebrated) {
@@ -359,20 +354,18 @@ function renderPane() {
     const pins = venue.tvs.map(t => `<div class="item"><div class="sw stepped" style="background:var(--ink)"></div><div><div class="t">${esc(t.name)}</div><div class="s">pinned in the room</div></div>
       <button class="btn stepped" data-rm="${t.id}">${armed === "rm" + t.id ? "Tap again" : "Remove"}</button></div>`).join("");
     p.innerHTML = `<div class="sec"><h3>1 · Cast this phone to the TV</h3>
-        <p class="note">Android's Cast button (quick settings), pick the TV. Then tap TV screen: between matches the TV shows what's next, during a match the game's own picture.</p>
+        <p class="note">Android's Cast button (quick settings), pick the TV. Then tap TV screen: between matches the TV shows what's next, during a match the live picture from the players' phones.</p>
         <div style="margin-top:12px"><button class="btn hot stepped" id="faceOn">TV screen</button></div></div>
       <div class="sec"><h3>2 · Or the TV's web browser</h3>
         ${server.url ? `<div class="big stepped" style="font-size:22px">${esc(server.url.replace(/^http:\/\//, ""))}</div>
           <p class="note">Type this in the TV's browser (same Wi-Fi). ${server.viewers ? server.viewers + " watching now." : "Nobody watching yet."}</p>`
           : `<p class="note">This phone isn't on a Wi-Fi network yet.</p>`}
-        <p class="note">Live picture of the match: ${server.live ? "ON" : "off"}${server.live ? "" : " — Android asks once a night; choose the whole screen."}</p>
-        ${server.live ? "" : `<div style="margin-top:12px"><button class="btn hot stepped" id="capture">Send the live picture</button></div>`}</div>
+        <p class="note">Live picture of the match: ${server.feed ? "arriving" + (server.onAir ? " · " + esc(server.onAir) + "'s view" : "") : "none yet"}. It comes from the players' and spectators' own phones.</p></div>
       <div class="sec"><h3>TVs pinned in the room</h3>${pins || '<p class="note">None pinned.</p>'}
         <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap"><button class="btn stepped" id="addTv">Pin another TV</button>
         <button class="btn stepped" id="forget">${armed === "forget" ? "Tap again: new scan" : "Scan the venue again"}</button></div></div>`;
     p.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => twoTap("rm" + b.dataset.rm, () => android.cmd({ do: "removeTv", id: +b.dataset.rm })));
     $("faceOn").onclick = () => { closeSheet(); showFace(true); };
-    if ($("capture")) $("capture").onclick = () => android.cmd({ do: "capture" });
     $("addTv").onclick = () => { addingTv = true; closeSheet(); render(); };
     $("forget").onclick = () => twoTap("forget", () => { android.cmd({ do: "forget" }); setupStep = 1; setupDone = false; closeSheet(); });
   } else {
