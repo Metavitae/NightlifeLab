@@ -42,6 +42,7 @@ class ConsoleActivity : Activity() {
     private lateinit var web: WebView
     private var venue: VenueGL? = null
     private var askedInstall = false
+    private val prefs by lazy { getSharedPreferences("console", MODE_PRIVATE) }
     @Volatile private var pageReady = false
     private val h = Handler(Looper.getMainLooper())
     private var front = false
@@ -110,8 +111,21 @@ class ConsoleActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1); return
         }
         if (noAr != null) return
+        // a phone once found without Google AR stays that way: never send the MC to the Play Store again
+        if (prefs.getBoolean("noAr", false)) { noAr = "remembered"; sendNoAr(); return }
+        arCheck(0)
+    }
+    /** Android may first answer "still checking" (UNKNOWN_CHECKING), above all on a fresh start or right after an update.
+     *  Wait for a real answer (up to ~6 s); only a phone that CAN have Google AR is ever offered the install. */
+    private fun arCheck(tries: Int) {
+        if (noAr != null || !front) return
         val avail = try { ArCoreApk.getInstance().checkAvailability(this) } catch (_: Exception) { null }
-        if (avail != null && avail.isUnsupported) { noAr = avail.name; sendNoAr(); return }
+        if (avail != null && avail.isTransient && tries < 20) { h.postDelayed({ arCheck(tries + 1) }, 300); return }
+        if (avail == null || avail.isUnsupported || avail.isTransient || avail == ArCoreApk.Availability.UNKNOWN_ERROR) {
+            noAr = avail?.name ?: "check failed"
+            if (avail != null && avail.isUnsupported) prefs.edit().putBoolean("noAr", true).apply()
+            sendNoAr(); return
+        }
         try {
             if (ArCoreApk.getInstance().requestInstall(this, !askedInstall) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) { askedInstall = true; return }
         } catch (e: Exception) { noAr = e.javaClass.simpleName; sendNoAr(); return }
