@@ -331,13 +331,14 @@ function renderFaceBar(st) {
 /* ---------------------------------------------------------------- the sheet */
 let sheetOpen = false, sheetTab = "codes";
 const TABS = [["codes", "Codes"], ["lineup", "Lineup"], ["tvs", "TVs"], ["test", "Test"]];
-function openSheet(tab) { sheetTab = tab || sheetTab; sheetOpen = true; $("sheet").classList.add("open"); renderPane(); }
-function closeSheet() { sheetOpen = false; $("sheet").classList.remove("open"); }
+function openSheet(tab) { sheetTab = tab || sheetTab; sheetOpen = true; $("sheet").classList.add("open"); $("scrim").classList.add("on"); renderPane(); }
+function closeSheet() { sheetOpen = false; $("sheet").classList.remove("open"); $("scrim").classList.remove("on"); }
+$("scrim").onclick = closeSheet;
+$("sheetX").onclick = closeSheet;
 $("handle").onclick = () => openSheet();
 function renderTabs() {
   const t = $("tabs"); t.innerHTML = "";
   for (const [k, label] of TABS) { const b = document.createElement("button"); b.className = "stepped"; b.role = "tab"; b.textContent = label; b.setAttribute("aria-selected", k === sheetTab); b.onclick = () => { sheetTab = k; renderPane(); }; t.appendChild(b); }
-  const x = document.createElement("button"); x.className = "x stepped"; x.textContent = "Close"; x.onclick = closeSheet; t.appendChild(x);
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 let armed = null;   // a two-tap button waiting for its second tap
@@ -354,13 +355,18 @@ function renderPane() {
         ${code ? `<div class="big stepped">${esc(code)}</div><p class="note">Say it aloud and show it. Players type it in their game. It lasts today only: a new one comes at 6:00.</p>`
                : `<p class="note">${old ? "Last week's code from Kithe has run out." : ""} Enter this week's code from Kithe first.</p>`}</div>
       <div class="sec"><h3>This week's code from Kithe</h3>
-        <input class="f stepped" id="weekly" maxlength="12" placeholder="8 letters" value="${esc(weekly)}" autocomplete="off" autocapitalize="characters">
+        <div class="codeRow"><input class="f stepped" id="weekly" maxlength="12" placeholder="8 letters" value="${esc(weekly)}" type="${weekly ? "password" : "text"}" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          ${weekly ? `<button class="btn stepped" id="showWeekly" aria-pressed="false">Show</button>` : ""}</div>
         <p class="note" id="weeklyNote">${weekly ? "Good until Monday 6:00, then Kithe sends the next one." : "Lasts one week, to Monday 6:00."}
           ${!KITHE ? " Lab: not checked with Kithe yet; any 8 letters or numbers work."
             : weekly && localStorage.getItem("nl.weekly.ok") === "1" ? ` Checked with Kithe: ${esc(localStorage.getItem("nl.weekly.venue") || "")}.`
             : weekly ? " Not checked with Kithe yet (no internet): it works for now and is checked again when the phone is online." : ""}</p>
         <div style="margin-top:12px"><button class="btn hot stepped" id="saveWeekly">Save</button></div></div>
       <div class="sec"><h3>QR to the games</h3><p class="note">Comes when the games page exists.</p></div>`;
+    // the week code stays hidden (a TV mirroring this phone would show it to guests); Show reveals it for 5 s
+    if ($("showWeekly")) $("showWeekly").onclick = () => { const i = $("weekly"), b = $("showWeekly"), on = i.type === "password";
+      i.type = on ? "text" : "password"; b.textContent = on ? "Hide" : "Show"; b.setAttribute("aria-pressed", on);
+      clearTimeout(window.hideWeeklyT); if (on) window.hideWeeklyT = setTimeout(() => { if ($("weekly")) { $("weekly").type = "password"; $("showWeekly").textContent = "Show"; } }, 5000); };
     $("saveWeekly").onclick = async () => {
       const v = $("weekly").value.replace(/\s/g, "").toUpperCase(); if (v.length < 8) { $("weekly").focus(); return; }
       const keep = (ok, venue) => { localStorage.setItem("nl.weekly", v); localStorage.setItem("nl.weekly.week", weekOf(today()));

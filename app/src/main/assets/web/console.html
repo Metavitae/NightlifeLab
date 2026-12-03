@@ -64,10 +64,16 @@
            transform: translateY(105%); transition: transform 240ms var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)); }
   #sheet.open { transform: translateY(0); }
   #sheet .band { height: 6px; flex: none; }
-  #tabs { display: flex; gap: 4px; padding: 10px 12px 0; flex: none; overflow-x: auto; }
-  #tabs button { flex: none; border: 0; padding: 10px 12px; font: 700 12px/1 "Silk", monospace; text-transform: uppercase; background: var(--cream2); color: var(--ink); }
+  #sheetTop { display: flex; align-items: center; gap: 6px; padding: 10px 12px 0; flex: none; }
+  #tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
+  #tabs button, #sheetX { flex: none; border: 0; padding: 10px 12px; font: 700 12px/1 "Silk", monospace; text-transform: uppercase; background: var(--cream2); color: var(--ink); }
   #tabs button[aria-selected=true] { background: var(--ink); color: var(--cream); }
-  #tabs .x { margin-inline-start: auto; }
+  #sheetX { background: var(--ink); color: var(--cream); }
+  /* a tap anywhere above the sheet closes it */
+  #scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); opacity: 0; pointer-events: none; transition: opacity 200ms ease-out; }
+  #scrim.on { opacity: 1; pointer-events: auto; }
+  .codeRow { display: flex; gap: 8px; align-items: stretch; }
+  .codeRow .f { flex: 1; min-width: 0; }
   #pane { overflow-y: auto; padding: 16px 16px calc(env(safe-area-inset-bottom) + 24px); }
   .sec { margin-bottom: 24px; }
   .sec h3 { margin: 0 0 8px; font: 700 12px/1 "Silk", monospace; text-transform: uppercase; color: var(--ink2); }
@@ -126,9 +132,10 @@
     </div>
   </div>
 
+  <div id="scrim" aria-hidden="true"></div>
   <div id="sheet" class="panel" role="dialog" aria-label="Console sheet">
     <div class="band"></div>
-    <div id="tabs" role="tablist"></div>
+    <div id="sheetTop"><div id="tabs" role="tablist"></div><button id="sheetX" class="stepped">Close</button></div>
     <div id="pane"></div>
   </div>
 
