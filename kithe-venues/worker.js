@@ -7,7 +7,7 @@
  *
  *   GET  /check?code=ABCD2345&week=2026-11-30   (the console, once when the MC types the code)
  *        -> {"ok":true,"venue":"Bar name","week":"2026-11-30","until":"<ISO>"} or {"ok":false}
- *   GET  /admin                                  (the founder: the bars and this week's / next week's codes; password)
+ *   GET  /admin                                  (the founder: the bars and this week's / next week's codes; password on the page)
  *   POST /admin  add=<name> | toggle=<id>
  */
 const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -48,13 +48,30 @@ async function check(req, env) {
 }
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-function authed(req, env) {
-  const h = req.headers.get("authorization") || "";
-  try { return h.startsWith("Basic ") && atob(h.slice(6)).split(":").slice(1).join(":") === env.ADMIN_PASS; } catch { return false; }
+/** the bars page: a password field on the page (Chrome's own pop-up box got in the way), then a signed cookie for 12 hours */
+async function token(env, exp) { return exp + "." + (await codeFor(env.KITHE_KEY, "admin-session", String(exp))); }
+async function authed(req, env) {
+  const m = /(?:^|;\s*)kithe=([^;]+)/.exec(req.headers.get("cookie") || ""); if (!m) return false;
+  const [exp] = m[1].split("."); return Number(exp) > Date.now() && m[1] === await token(env, exp);
 }
+const page = (title, body) => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#14110F;color:#FFF6E5;margin:0;padding:24px}h1{font-size:20px;margin:0 0 4px}p{color:#cbbfa8;margin:0 0 16px}
+table{border-collapse:collapse;width:100%;max-width:720px}td,th{padding:10px 8px;border-bottom:1px solid #2a2420;text-align:left}th{color:#FBBE36;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+.c{font:700 20px/1 ui-monospace,monospace;letter-spacing:.12em;color:#FFE16A}.off td{opacity:.45}button{font:inherit;padding:8px 14px;border:0;background:#FFF6E5;color:#14110F;cursor:pointer}
+form.add{display:flex;gap:12px;margin-top:20px;max-width:720px}input{flex:1;font:inherit;padding:8px 10px;border:0}.bad{color:#F2662A}</style>${body}`,
+  { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+const loginPage = bad => page("Kithe venue codes", `<h1>Kithe venue codes</h1><p>${bad ? '<span class="bad">That password is not right.</span> ' : ""}Type your bars-page password.</p>
+<form class="add" method="post" action="/admin/login"><input type="password" name="pass" autocomplete="current-password" autofocus placeholder="Password"><button>Open</button></form>`);
 
 async function admin(req, env) {
-  if (!env.ADMIN_PASS || !authed(req, env)) return new Response("Kithe", { status: 401, headers: { "www-authenticate": 'Basic realm="Kithe venues"' } });
+  const p = new URL(req.url).pathname;
+  if (p === "/admin/login" && req.method === "POST") {
+    const f = await req.formData(); const wrong = (tries.get("admin") || []).filter(x => Date.now() - x < 60e3);
+    if (wrong.length >= 5 || !env.ADMIN_PASS || String(f.get("pass") || "") !== env.ADMIN_PASS) { wrong.push(Date.now()); tries.set("admin", wrong); return loginPage(true); }
+    const tk = await token(env, Date.now() + 12 * HOUR);
+    return new Response(null, { status: 303, headers: { location: "/admin", "set-cookie": `kithe=${tk}; Path=/admin; Max-Age=43200; HttpOnly; Secure; SameSite=Strict` } });
+  }
+  if (!(await authed(req, env))) return loginPage(false);
   let list = await venues(env);
   if (req.method === "POST") {
     const f = await req.formData();
@@ -67,14 +84,9 @@ async function admin(req, env) {
   const rows = await Promise.all(list.map(async v => `<tr class="${v.active ? "" : "off"}"><td>${esc(v.name)}</td>
     <td class="c">${v.active ? await codeFor(env.KITHE_KEY, v.id, w) : "—"}</td><td class="c">${v.active ? await codeFor(env.KITHE_KEY, v.id, nw) : "—"}</td>
     <td><form method="post"><button name="toggle" value="${v.id}">${v.active ? "Switch off" : "Switch on"}</button></form></td></tr>`));
-  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kithe venue codes</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;background:#14110F;color:#FFF6E5;margin:0;padding:24px}h1{font-size:20px;margin:0 0 4px}p{color:#cbbfa8;margin:0 0 16px}
-table{border-collapse:collapse;width:100%;max-width:720px}td,th{padding:10px 8px;border-bottom:1px solid #2a2420;text-align:left}th{color:#FBBE36;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
-.c{font:700 20px/1 ui-monospace,monospace;letter-spacing:.12em;color:#FFE16A}.off td{opacity:.45}button{font:inherit;padding:8px 14px;border:0;background:#FFF6E5;color:#14110F;cursor:pointer}
-form.add{display:flex;gap:12px;margin-top:20px;max-width:720px}input{flex:1;font:inherit;padding:8px 10px;border:0}</style>
-<h1>Kithe venue codes</h1><p>Each bar's code for this week (from Monday ${w}, 06:00) and next week (from ${nw}). Send each bar its code; it runs out Monday 06:00.</p>
+  return page("Kithe venue codes", `<h1>Kithe venue codes</h1><p>Each bar's code for this week (from Monday ${w}, 06:00) and next week (from ${nw}). Send each bar its code; it runs out Monday 06:00.</p>
 <table><tr><th>Bar</th><th>This week</th><th>Next week</th><th></th></tr>${rows.join("") || '<tr><td colspan="4">No bars yet.</td></tr>'}</table>
-<form class="add" method="post"><input name="add" placeholder="New bar's name" maxlength="60"><button>Add bar</button></form>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+<form class="add" method="post"><input name="add" placeholder="New bar's name" maxlength="60"><button>Add bar</button></form>`);
 }
 
 export default {
@@ -82,7 +94,7 @@ export default {
     const p = new URL(req.url).pathname;
     if (req.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET" } });
     if (p === "/check") return check(req, env);
-    if (p === "/admin") return admin(req, env);
+    if (p === "/admin" || p === "/admin/login") return admin(req, env);
     return new Response("Kithe", { status: 404 });
   },
 };
